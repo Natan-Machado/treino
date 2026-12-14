@@ -1,0 +1,986 @@
+import * as api from './api.js';
+import * as C from './calc.js';
+import { linhas, colunas, barrasHorizontais } from './charts.js';
+
+// Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
+const VERSAO_APP = 'dev';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const N = C.num;
+const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const ddmm = (isoS) => (isoS ? `${isoS.slice(8, 10)}/${isoS.slice(5, 7)}` : '');
+const dataLonga = (isoS) => { const d = C.deIso(isoS); return `${SEMANA[d.getDay()]}, ${ddmm(isoS)}`; };
+const hojeIso = () => C.iso(new Date());
+const kg = (v) => `${N(v)} kg`;
+
+/* ============================== estado ============================== */
+
+const K_PREFS = 'treino_prefs', K_SESSAO = 'treino_sessao';
+const PREFS_PADRAO = { aluno: '', local: '', metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5 };
+const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
+
+const estado = {
+  dados: api.lerCache('dados'),   // { cadastro, series (compacto), lidoEm }
+  prefs: { ...PREFS_PADRAO, ...lerJSON(K_PREFS, {}) },
+  sessao: lerJSON(K_SESSAO, null), // treino em andamento
+  view: 'inicio',
+  rascunho: {},                    // inputs digitados no Treinar (sobrevivem a re-render)
+  histFiltro: '',
+  sessaoAberta: null,              // chave da sessão aberta no Histórico
+  progAba: 'geral',
+  progEx: '',
+  fichaEdit: null,                 // { treino, exercicios, nova }
+  descansoFim: 0,
+};
+
+function salvarPrefs() { localStorage.setItem(K_PREFS, JSON.stringify(estado.prefs)); }
+function salvarSessao() {
+  if (estado.sessao) localStorage.setItem(K_SESSAO, JSON.stringify(estado.sessao));
+  else localStorage.removeItem(K_SESSAO);
+}
+
+/* ---------- dados atuais = planilha + o que ainda está na fila ---------- */
+
+let memo = { chave: '', series: [], sess: [], rec: null };
+function chaveMemo() { return (estado.dados?.lidoEm || '') + '|' + localStorage.getItem('treino_fila'); }
+
+function series() {
+  const k = chaveMemo();
+  if (memo.chave === k) return memo.series;
+  const lista = C.expandir(estado.dados?.series);
+  const porId = new Map(lista.map((s) => [s.id, s]));
+  for (const item of api.fila()) {
+    const d = item.dados || {};
+    if (item.acao === 'addSerie' && !porId.has(d.id)) {
+      const s = { ...d, serie: Number(d.serie), reps: Number(d.reps), peso: Number(d.peso), pendente: true, erro: item.erro };
+      lista.push(s); porId.set(d.id, s);
+    } else if (item.acao === 'editarSerie' && porId.has(d.id)) {
+      Object.assign(porId.get(d.id), { ...d, serie: Number(d.serie), reps: Number(d.reps), peso: Number(d.peso), pendente: true });
+    } else if (item.acao === 'apagarSerie') {
+      const i = lista.findIndex((s) => s.id === d.id);
+      if (i >= 0) { lista.splice(i, 1); porId.delete(d.id); }
+    }
+  }
+  memo = { chave: k, series: lista, sess: null, rec: null };
+  return lista;
+}
+function sessoes() { series(); return memo.sess || (memo.sess = C.sessoes(memo.series)); }
+function recordes() { series(); return memo.rec || (memo.rec = C.recordes(memo.series)); }
+
+function cadastro() {
+  const base = estado.dados?.cadastro || { alunos: [], locais: [], treinos: [], exercicios: [], fichas: [] };
+  const cad = JSON.parse(JSON.stringify(base));
+  const addLista = (lista, nome) => { if (nome && !lista.some((x) => x.toLowerCase() === nome.toLowerCase())) lista.push(nome); };
+  for (const item of api.fila()) {
+    const d = item.dados || {};
+    if (item.acao === 'salvarFicha') {
+      addLista(cad.treinos, d.treino);
+      d.exercicios.forEach((x) => addLista(cad.exercicios, x));
+      const f = cad.fichas.find((x) => x.treino === d.treino);
+      if (f) f.exercicios = [...d.exercicios]; else cad.fichas.push({ treino: d.treino, exercicios: [...d.exercicios] });
+    } else if (item.acao === 'apagarFicha') {
+      cad.fichas = cad.fichas.filter((x) => x.treino !== d.treino);
+      cad.treinos = cad.treinos.filter((x) => x !== d.treino);
+    } else if (item.acao === 'addCadastro') {
+      addLista({ aluno: cad.alunos, local: cad.locais, treino: cad.treinos, exercicio: cad.exercicios }[d.tipo] || [], d.nome);
+    }
+  }
+  return cad;
+}
+/** Treinos na ordem das fichas (a ordem da rotação). */
+function ordemTreinos() {
+  const cad = cadastro();
+  const nomes = cad.fichas.filter((f) => f.exercicios.length).map((f) => f.treino);
+  cad.treinos.forEach((t) => { if (!nomes.includes(t) && cad.fichas.some((f) => f.treino === t)) nomes.push(t); });
+  return nomes;
+}
+function fichaDe(treino) { return cadastro().fichas.find((f) => f.treino === treino)?.exercicios || []; }
+function alunoPadrao() { const c = cadastro(); return estado.prefs.aluno || c.alunos[0] || ''; }
+function localPadrao() { return estado.prefs.local || sessoes()[0]?.local || cadastro().locais[0] || ''; }
+
+/* ============================== util UI ============================== */
+
+function toast(msg, { acao, onAcao, erro, tempo = 3500 } = {}) {
+  const t = $('#toast');
+  t.className = 'toast' + (erro ? ' erro' : '');
+  t.innerHTML = `<span>${esc(msg)}</span>${acao ? `<button>${esc(acao)}</button>` : ''}`;
+  t.hidden = false;
+  if (acao) $('button', t).onclick = () => { t.hidden = true; onAcao(); };
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.hidden = true; }, tempo);
+}
+function setCarregando(sim) { $('#barra-carregando').hidden = !sim; }
+
+function atualizarBadgeFila() {
+  const f = api.fila();
+  const pend = f.filter((x) => !x.erro).length, erros = f.filter((x) => x.erro).length;
+  const b = $('#fila-badge');
+  b.hidden = !(pend || erros);
+  b.textContent = erros ? `${erros} com erro` : `${pend} enviando…`;
+  b.classList.toggle('erro', !!erros);
+}
+
+function abrirDialogo(html, aoMontar) {
+  const d = $('#dialogo');
+  d.innerHTML = `<div class="folha">${html}</div>`;
+  $$('[data-fechar]', d).forEach((b) => { b.onclick = () => d.close(); });
+  aoMontar?.(d);
+  if (!d.open) d.showModal();
+  return d;
+}
+const topoDialogo = (t) => `<div class="folha-topo"><h2>${esc(t)}</h2><button class="fechar" data-fechar aria-label="Fechar">✕</button></div>`;
+
+function digitando() {
+  const a = document.activeElement;
+  return a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) && $('#conteudo').contains(a);
+}
+
+/* ============================== dados ============================== */
+
+async function carregarDados() {
+  const d = await api.chamar('dados');
+  estado.dados = d;
+  api.gravarCache('dados', d);
+}
+
+async function atualizarTudo() {
+  if (!api.conectado()) return;
+  setCarregando(true);
+  try {
+    await sincronizar(false);
+    await carregarDados();
+    if (!digitando()) render();
+  } catch (e) {
+    toast(e instanceof api.ErroRede ? 'Sem conexão. Mostrando os últimos dados salvos.' : e.message, { erro: true });
+  } finally { setCarregando(false); }
+}
+
+let recarregarDepois = null;
+/** Envia a fila; depois relê a planilha (sem atrapalhar quem está digitando). */
+async function sincronizar(recarregar = true) {
+  atualizarBadgeFila();
+  if (!api.fila().some((x) => !x.erro)) return;
+  try {
+    const { enviados, recusados } = await api.enviarFila();
+    recusados.forEach((x) => toast(`Não salvou "${x.resumo || x.acao}": ${x.erro}`, { erro: true, tempo: 6000 }));
+    if (recarregar && enviados.length) {
+      clearTimeout(recarregarDepois);
+      recarregarDepois = setTimeout(() => carregarDados().then(() => { if (!digitando()) render(); }).catch(() => null), 1500);
+    }
+  } catch (e) {
+    if (!(e instanceof api.ErroRede)) toast(e.message, { erro: true });
+  } finally { atualizarBadgeFila(); }
+}
+
+/** Grava (fila) e mostra na tela na hora, antes da planilha confirmar. */
+function gravar(acao, dados, resumo) {
+  api.enfileirar(acao, dados, resumo);
+  render();
+  sincronizar();
+}
+
+/* ============================== navegação ============================== */
+
+const VIEWS = {
+  inicio: { titulo: 'Início', render: viewInicio },
+  treinar: { titulo: 'Treinar', render: viewTreinar },
+  historico: { titulo: 'Histórico', render: viewHistorico },
+  progresso: { titulo: 'Progresso', render: viewProgresso },
+  fichas: { titulo: 'Fichas', render: viewFichas },
+  config: { titulo: 'Configurações', render: viewConfig },
+};
+
+function irPara(v) {
+  if (!VIEWS[v]) v = 'inicio';
+  if (v !== estado.view) { estado.sessaoAberta = null; estado.fichaEdit = null; }
+  estado.view = v;
+  if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
+  render();
+  window.scrollTo({ top: 0 });
+}
+
+function render() {
+  if (!api.conectado() && estado.view !== 'config') estado.view = 'config';
+  $$('[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === estado.view));
+  $('#titulo').textContent = estado.view === 'treinar' && estado.sessao ? estado.sessao.treino : VIEWS[estado.view].titulo;
+  const c = $('#conteudo');
+  const y = window.scrollY;
+  c.innerHTML = '';
+  VIEWS[estado.view].render(c);
+  window.scrollTo({ top: y });
+  atualizarBadgeFila();
+  manterTelaLigada();
+}
+
+/* ============================== Início ============================== */
+
+function viewInicio(c) {
+  const sess = sessoes();
+  const hoje = new Date();
+  const meta = Number(estado.prefs.metaSemanal) || 4;
+  const sems = C.semanas(sess, hoje, 12);
+  const semAtual = sems[sems.length - 1];
+  const seq = C.sequencia(sems, meta);
+  const vols = C.volumeSemanal(series(), hoje, 2);
+  const prox = C.proximoTreino(sess, ordemTreinos());
+  const ult = sess[0];
+  const dias = Math.round((C.deIso(hojeIso()) - (ult ? C.deIso(ult.data) : 0)) / 864e5);
+  const rec = recordes().eventos.slice(0, 6);
+
+  c.innerHTML = `
+    ${estado.sessao ? `<button class="aviso aviso-btn" data-ir="treinar">🏋️ Treino <b>${esc(estado.sessao.treino)}</b> em andamento. Toque para continuar.</button>` : ''}
+    <div class="card destaque-card">
+      <div class="linha-entre"><div>
+        <span class="muted">Próximo treino sugerido</span>
+        <div class="grande">${esc(prox || 'Crie uma ficha')}</div>
+        <small class="muted">${ult ? `Último: ${esc(ult.treino)} · ${dias === 0 ? 'hoje' : dias === 1 ? 'ontem' : `há ${dias} dias`}` : 'Nenhum treino registrado ainda.'}</small>
+      </div>
+      <button class="btn-primario" id="btn-comecar">${estado.sessao ? 'Continuar' : 'Treinar'}</button></div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><span>Esta semana</span><b>${semAtual.dias} de ${meta}</b>${medidor(semAtual.dias, meta)}</div>
+      <div class="tile"><span>Sequência</span><b>${seq} ${seq === 1 ? 'semana' : 'semanas'}</b><small class="muted">com a meta batida</small></div>
+      <div class="tile"><span>Volume da semana</span><b>${N(vols[1].volume / 1000)} t</b>
+        <small class="muted">semana passada: ${N(vols[0].volume / 1000)} t</small></div>
+      <div class="tile"><span>Treinos no total</span><b>${sess.length}</b><small class="muted">${series().length} séries</small></div>
+    </div>
+    <div class="grade-inicio">
+      <div class="card"><h3>Últimas 12 semanas</h3><p class="muted">Dias treinados por semana (meta: ${meta})</p>${calendario(sess, hoje)}</div>
+      <div class="card"><h3>Recordes recentes</h3>${rec.length ? `<ul class="lista">${rec.map((r) => `
+        <li class="item" data-ex="${esc(r.exercicio)}"><div class="avatar">🏆</div><div class="item-txt"><b>${esc(r.exercicio)}</b>
+        <small>${ddmm(r.data)} · ${r.tipo === 'carga' ? 'carga' : '1RM estimado'} ${kg(r.antes)} → ${kg(r.valor)}</small></div></li>`).join('')}</ul>`
+        : '<p class="vazio">Os recordes aparecem aqui quando você supera uma carga.</p>'}</div>
+    </div>
+    <div class="card"><div class="linha-entre"><h3>Últimos treinos</h3><button class="link" data-ir="historico">Ver todos</button></div>
+      ${listaSessoes(sess.slice(0, 5))}</div>`;
+
+  $('#btn-comecar', c).onclick = () => {
+    if (!estado.sessao && prox) iniciarSessao({ treino: prox });
+    irPara('treinar');
+  };
+  ligarComuns(c);
+}
+
+function medidor(v, meta) {
+  const p = meta > 0 ? Math.min(100, (v / meta) * 100) : 0;
+  return `<div class="meter" role="progressbar" aria-valuenow="${Math.round(p)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p}%"></div></div>`;
+}
+
+/** Grade de 12 semanas x 7 dias; cada quadrado é um dia, cheio = treinou. */
+function calendario(sess, hoje) {
+  const porDia = new Map();
+  sess.forEach((s) => { if (!porDia.has(s.data)) porDia.set(s.data, []); porDia.get(s.data).push(s.treino); });
+  const ini = C.somarDias(C.inicioSemana(hoje), -7 * 11);
+  const hj = hojeIso();
+  let html = '<div class="cal" role="img" aria-label="Dias treinados nas últimas 12 semanas">';
+  html += '<div class="cal-col cal-rot">' + ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map((d) => `<span>${d}</span>`).join('') + '</div>';
+  for (let w = 0; w < 12; w++) {
+    html += '<div class="cal-col">';
+    for (let d = 0; d < 7; d++) {
+      const dia = C.iso(C.somarDias(ini, w * 7 + d));
+      const t = porDia.get(dia);
+      const fut = dia > hj;
+      html += `<span class="cal-dia${t ? ' on' : ''}${fut ? ' fut' : ''}${dia === hj ? ' hoje' : ''}" title="${ddmm(dia)}${t ? ': ' + esc(t.join(', ')) : ''}"></span>`;
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
+}
+
+function listaSessoes(lista) {
+  if (!lista.length) return '<p class="vazio">Nenhum treino ainda.</p>';
+  return `<ul class="lista">${lista.map((s) => `
+    <li class="item" data-sessao="${esc(s.chave)}">
+      <div class="avatar">${esc(s.treino.slice(0, 2))}</div>
+      <div class="item-txt"><b>${esc(s.treino)}</b><small>${dataLonga(s.data)} · ${s.exercicios.length} exercícios · ${s.nSeries} séries${s.series.some((x) => x.pendente) ? ' · enviando' : ''}</small></div>
+      <div class="item-valor">${N(s.volume / 1000)} t</div>
+    </li>`).join('')}</ul>`;
+}
+
+/** Cliques comuns: data-ir (navegar), data-sessao (abrir no histórico), data-ex (abrir progresso). */
+function ligarComuns(c) {
+  $$('[data-ir]', c).forEach((b) => { b.onclick = () => irPara(b.dataset.ir); });
+  $$('[data-sessao]', c).forEach((b) => {
+    b.onclick = () => {
+      if (estado.view !== 'historico') irPara('historico');
+      estado.sessaoAberta = b.dataset.sessao;
+      render(); window.scrollTo({ top: 0 });
+    };
+  });
+  $$('[data-ex]', c).forEach((b) => { b.onclick = () => { estado.progAba = 'exercicio'; estado.progEx = b.dataset.ex; irPara('progresso'); }; });
+}
+
+/* ============================== Treinar ============================== */
+
+function iniciarSessao({ treino, data = hojeIso(), local = localPadrao(), aluno = alunoPadrao() }) {
+  estado.sessao = { treino, data, local, aluno, inicio: Date.now(), extras: [] };
+  estado.rascunho = {};
+  salvarSessao();
+}
+
+function seriesDaSessao() {
+  const s = estado.sessao;
+  if (!s) return [];
+  return series().filter((x) => x.data === s.data && x.treino === s.treino && (x.aluno || '') === (s.aluno || ''));
+}
+
+function viewTreinar(c) {
+  if (!estado.sessao) return viewEscolherTreino(c);
+  const s = estado.sessao;
+  const feitas = seriesDaSessao();
+  const nomes = [...fichaDe(s.treino)];
+  for (const x of [...(s.extras || []), ...feitas.map((f) => f.exercicio)]) if (!nomes.includes(x)) nomes.push(x);
+  const rec = recordes().porEx;
+  const vol = feitas.reduce((a, x) => a + C.volume(x), 0);
+  const exFeitos = new Set(feitas.map((f) => f.exercicio)).size;
+
+  c.innerHTML = `
+    <div class="card sessao-topo">
+      <div class="linha-entre">
+        <div><b>${dataLonga(s.data)}</b>${s.data !== hojeIso() ? ' <span class="tag">outro dia</span>' : ''}<br>
+          <small class="muted">${esc(s.local || 'Sem local')}${cadastro().alunos.length > 1 ? ' · ' + esc(s.aluno) : ''} · <span id="cronometro">${duracao(s.inicio)}</span></small></div>
+        <button class="btn" id="btn-sessao-cfg">Editar</button>
+      </div>
+      <div class="sessao-nums"><span><b>${exFeitos}/${nomes.length}</b> exercícios</span><span><b>${feitas.length}</b> séries</span><span><b>${N(vol, 0)}</b> kg de volume</span></div>
+      ${medidor(exFeitos, nomes.length)}
+    </div>
+    <div id="exercicios"></div>
+    <button class="btn largo" id="btn-add-ex">+ Adicionar exercício</button>
+    <div class="acoes fim-treino"><button class="btn-primario largo" id="btn-finalizar">Finalizar treino</button></div>`;
+
+  const host = $('#exercicios', c);
+  nomes.forEach((nome) => host.appendChild(cartaoExercicio(nome, feitas.filter((f) => f.exercicio === nome), rec[nome])));
+
+  $('#btn-add-ex', c).onclick = () => escolherExercicio((nome, naFicha) => {
+    s.extras = [...(s.extras || []), nome];
+    salvarSessao();
+    if (naFicha) gravar('salvarFicha', { treino: s.treino, exercicios: [...fichaDe(s.treino), nome] }, `Ficha ${s.treino}`);
+    else render();
+  });
+  $('#btn-finalizar', c).onclick = finalizarSessao;
+  $('#btn-sessao-cfg', c).onclick = editarSessao;
+}
+
+function duracao(inicio) {
+  const m = Math.floor((Date.now() - inicio) / 60000);
+  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m} min`;
+}
+
+function cartaoExercicio(nome, feitas, recorde) {
+  const s = estado.sessao;
+  const cardio = C.ehCardio(nome);
+  const ult = C.ultimaVez(series(), nome, s.data);
+  const sug = cardio ? null : C.sugestao(ult, { repsAlvo: Number(estado.prefs.repsAlvo) || 12, passo: Number(estado.prefs.passo) || 2.5 });
+  feitas.sort((a, b) => a.serie - b.serie);
+  const prox = (feitas[feitas.length - 1]?.serie || 0) + 1;
+  const pre = C.preencher(ult, prox);
+  if (!ult && feitas.length) Object.assign(pre, { reps: feitas[feitas.length - 1].reps, peso: feitas[feitas.length - 1].peso });
+  const rasc = estado.rascunho[nome] || {};
+  const reps = rasc.reps ?? pre.reps, peso = rasc.peso ?? pre.peso;
+  const concluido = ult ? feitas.length >= ult.series.length : feitas.length >= 3;
+
+  const el = document.createElement('section');
+  el.className = 'card ex' + (concluido ? ' concluido' : '');
+  el.innerHTML = `
+    <div class="linha-entre ex-topo"><h3>${esc(nome)}</h3>
+      <button class="link" data-hist>${recorde?.carga ? `🏆 ${kg(recorde.carga)}` : 'Histórico'}</button></div>
+    ${ult ? `<p class="ultima">Última vez (${ddmm(ult.data)}): ${ult.series.map((x) => cardio ? `${N(x.peso)} min` : `${N(x.reps)}×${N(x.peso)}`).join(' · ')}</p>` : '<p class="ultima">Primeira vez neste exercício.</p>'}
+    ${sug ? `<p class="sugestao">↑ ${esc(sug.texto)}</p>` : ''}
+    <div class="series">
+      ${feitas.map((f) => `
+        <button class="serie feita${f.pendente ? ' pendente' : ''}${f.erro ? ' com-erro' : ''}" data-id="${esc(f.id)}">
+          <span class="serie-n">${f.serie}</span>
+          <span>${cardio ? `${N(f.peso)} min` : `${N(f.reps)} reps × ${kg(f.peso)}`}</span>
+          <span class="serie-ok">${f.erro ? '⚠️' : f.pendente ? '⏳' : '✓'}</span>
+        </button>`).join('')}
+      <form class="serie nova">
+        <span class="serie-n">${prox}</span>
+        ${cardio ? '<input type="hidden" name="reps" value="1">' : `<label><input name="reps" type="number" inputmode="numeric" min="0" step="1" value="${esc(reps)}" placeholder="reps" aria-label="Repetições"><small>reps</small></label>`}
+        <label><input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${esc(peso)}" placeholder="${cardio ? 'min' : 'kg'}" aria-label="${cardio ? 'Minutos' : 'Peso em kg'}"><small>${cardio ? 'min' : 'kg'}</small></label>
+        <button class="btn-ok" aria-label="Salvar série ${prox}">✓</button>
+      </form>
+    </div>`;
+
+  const form = $('form', el);
+  form.oninput = () => { estado.rascunho[nome] = { reps: form.reps.value, peso: form.peso.value }; };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const r = Number(form.reps.value), p = Number(String(form.peso.value).replace(',', '.'));
+    if (!cardio && !(r > 0)) { form.reps.focus(); return toast('Informe as repetições.', { erro: true }); }
+    const dados = { id: api.novoId(), data: s.data, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: nome, serie: prox, reps: r, peso: p || 0 };
+    delete estado.rascunho[nome];
+    const bateu = !cardio && recorde && p > recorde.carga;
+    gravar('addSerie', dados, `${nome} ${r}×${p}`);
+    if (bateu) toast(`🏆 Novo recorde em ${nome}: ${kg(p)}!`, { tempo: 5000 });
+    if (!cardio) iniciarDescanso();
+  };
+  $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
+  $('[data-hist]', el).onclick = () => { estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
+  return el;
+}
+
+function viewEscolherTreino(c) {
+  const ordem = ordemTreinos();
+  const sess = sessoes();
+  const prox = C.proximoTreino(sess, ordem);
+  const cad = cadastro();
+  const hoje = sess.filter((s) => s.data === hojeIso());
+  c.innerHTML = `
+    ${hoje.length ? `<div class="card"><h3>Treinos de hoje</h3>${hoje.map((s) => `<button class="btn largo mt-p" data-continuar="${esc(s.chave)}">Continuar ${esc(s.treino)} (${s.nSeries} séries)</button>`).join('')}</div>` : ''}
+    <form class="card folha-inline" id="form-comecar">
+      <h3>Qual treino hoje?</h3>
+      <div class="chips grandes">${ordem.map((t) => `<button type="button" class="chip${t === prox ? ' ativo' : ''}" data-treino="${esc(t)}">${esc(t)}${t === prox ? ' <small>sugerido</small>' : ''}</button>`).join('') || '<p class="vazio">Crie uma ficha em Fichas para começar.</p>'}</div>
+      <div class="duas">
+        <label>Data<input type="date" name="data" value="${hojeIso()}" max="${hojeIso()}"></label>
+        <label>Local<select name="local">${opcoes(cad.locais, localPadrao())}</select></label>
+      </div>
+      ${cad.alunos.length > 1 ? `<label>Aluno<select name="aluno">${opcoes(cad.alunos, alunoPadrao())}</select></label>` : ''}
+      <button class="btn-primario largo" ${ordem.length ? '' : 'disabled'}>Começar treino</button>
+    </form>
+    <div class="card"><h3>Fichas</h3>${ordem.map((t) => `<p class="ficha-resumo"><b>${esc(t)}</b><br><small class="muted">${fichaDe(t).map(esc).join(' · ')}</small></p>`).join('')}</div>`;
+
+  let escolhido = prox;
+  $$('[data-treino]', c).forEach((b) => {
+    b.onclick = () => { escolhido = b.dataset.treino; $$('[data-treino]', c).forEach((x) => x.classList.toggle('ativo', x === b)); };
+  });
+  $('#form-comecar', c).onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!escolhido) return;
+    iniciarSessao({ treino: escolhido, data: f.data.value || hojeIso(), local: f.local.value, aluno: f.aluno?.value || alunoPadrao() });
+    render();
+  };
+  $$('[data-continuar]', c).forEach((b) => {
+    b.onclick = () => { const s = sess.find((x) => x.chave === b.dataset.continuar); continuarSessao(s); };
+  });
+}
+
+function continuarSessao(s) {
+  estado.sessao = { treino: s.treino, data: s.data, local: s.local, aluno: s.aluno, inicio: Date.now(), extras: [] };
+  salvarSessao();
+  irPara('treinar');
+}
+
+const opcoes = (lista, sel) => lista.map((x) => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('') || '<option value="">—</option>';
+
+function editarSessao() {
+  const s = estado.sessao, cad = cadastro();
+  const feitas = seriesDaSessao();
+  abrirDialogo(`${topoDialogo('Treino em andamento')}
+    <form id="f">
+      <label>Treino<select name="treino">${opcoes([...new Set([...ordemTreinos(), s.treino])], s.treino)}</select></label>
+      <div class="duas"><label>Data<input type="date" name="data" value="${s.data}"></label>
+      <label>Local<select name="local">${opcoes(cad.locais, s.local)}</select></label></div>
+      ${feitas.length ? `<p class="dica">As ${feitas.length} séries já salvas também mudam de treino/data/local.</p>` : ''}
+      <div class="acoes folha-acoes"><button type="button" class="btn perigo" id="descartar">Descartar treino</button><button class="btn-primario">Salvar</button></div>
+    </form>`, (d) => {
+    $('#f', d).onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const novo = { treino: f.treino.value, data: f.data.value, local: f.local.value };
+      if (feitas.length && (novo.treino !== s.treino || novo.data !== s.data || novo.local !== s.local)) {
+        feitas.forEach((x) => api.enfileirar('editarSerie', { ...x, ...novo, pendente: undefined, erro: undefined }, `Editar ${x.exercicio}`));
+      }
+      Object.assign(s, novo);
+      salvarSessao();
+      d.close();
+      render(); sincronizar();
+    };
+    $('#descartar', d).onclick = () => {
+      if (feitas.length && !confirm(`Apagar as ${feitas.length} séries deste treino da planilha?`)) return;
+      feitas.forEach((x) => api.enfileirar('apagarSerie', { id: x.id }, `Apagar ${x.exercicio}`));
+      estado.sessao = null; salvarSessao(); pararDescanso();
+      d.close(); render(); sincronizar();
+    };
+  });
+}
+
+function finalizarSessao() {
+  const s = estado.sessao;
+  const feitas = seriesDaSessao();
+  const vol = feitas.reduce((a, x) => a + C.volume(x), 0);
+  const novos = recordes().eventos.filter((e) => e.data === s.data && feitas.some((f) => f.exercicio === e.exercicio) && e.tipo === 'carga');
+  abrirDialogo(`${topoDialogo('Treino concluído 💪')}
+    <div class="tiles">
+      <div class="tile"><span>Duração</span><b>${duracao(s.inicio)}</b></div>
+      <div class="tile"><span>Séries</span><b>${feitas.length}</b></div>
+      <div class="tile"><span>Exercícios</span><b>${new Set(feitas.map((f) => f.exercicio)).size}</b></div>
+      <div class="tile"><span>Volume</span><b>${N(vol, 0)} kg</b></div>
+    </div>
+    ${novos.length ? `<h3>🏆 Recordes de hoje</h3><ul class="lista">${novos.map((r) => `<li class="item"><div class="item-txt"><b>${esc(r.exercicio)}</b><small>${kg(r.antes)} → ${kg(r.valor)}</small></div></li>`).join('')}</ul>` : ''}
+    ${!feitas.length ? '<p class="aviso">Nenhuma série registrada neste treino.</p>' : ''}
+    <div class="acoes folha-acoes"><button class="btn" data-fechar>Voltar ao treino</button><button class="btn-primario" id="ok">Finalizar</button></div>`, (d) => {
+    $('#ok', d).onclick = () => {
+      estado.sessao = null; estado.rascunho = {}; salvarSessao(); pararDescanso();
+      d.close(); irPara('inicio');
+    };
+  });
+}
+
+/** Diálogo para escolher um exercício do catálogo (ou criar um novo). */
+function escolherExercicio(aoEscolher, { mostrarFicha = true } = {}) {
+  const cad = cadastro();
+  const uso = new Map();
+  series().forEach((s) => uso.set(s.exercicio, (uso.get(s.exercicio) || 0) + 1));
+  const todos = [...new Set([...cad.exercicios, ...uso.keys()])].sort((a, b) => (uso.get(b) || 0) - (uso.get(a) || 0) || a.localeCompare(b));
+  abrirDialogo(`${topoDialogo('Adicionar exercício')}
+    <div class="filtro"><input id="busca" type="search" placeholder="Buscar ou digitar um novo" autocomplete="off"></div>
+    ${mostrarFicha ? '<label class="check-txt"><input type="checkbox" id="na-ficha"> Incluir na ficha deste treino</label>' : ''}
+    <ul class="lista lista-rolavel" id="lista"></ul>`, (d) => {
+    const busca = $('#busca', d), lista = $('#lista', d);
+    const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const desenhar = () => {
+      const q = norm(busca.value.trim());
+      const achados = todos.filter((x) => norm(x).includes(q));
+      const exato = achados.some((x) => norm(x) === q);
+      lista.innerHTML = (q && !exato ? `<li class="item" data-novo><div class="avatar">＋</div><div class="item-txt"><b>Criar "${esc(busca.value.trim())}"</b><small>Novo exercício no cadastro</small></div></li>` : '') +
+        achados.map((x) => `<li class="item" data-nome="${esc(x)}"><div class="item-txt"><b>${esc(x)}</b><small>${uso.get(x) ? `${uso.get(x)} séries registradas` : 'nunca feito'}</small></div></li>`).join('');
+      $$('[data-nome]', lista).forEach((li) => { li.onclick = () => { d.close(); aoEscolher(li.dataset.nome, $('#na-ficha', d)?.checked); }; });
+      const novo = $('[data-novo]', lista);
+      if (novo) novo.onclick = () => {
+        const nome = busca.value.trim();
+        api.enfileirar('addCadastro', { tipo: 'exercicio', nome }, `Exercício ${nome}`);
+        d.close(); aoEscolher(nome, $('#na-ficha', d)?.checked);
+      };
+    };
+    busca.oninput = desenhar;
+    desenhar();
+    setTimeout(() => busca.focus(), 50);
+  });
+}
+
+/** Editar ou apagar uma série (do treino atual ou do histórico). */
+function editarSerie(s) {
+  if (!s) return;
+  const cardio = C.ehCardio(s.exercicio);
+  const cad = cadastro();
+  abrirDialogo(`${topoDialogo(s.exercicio)}
+    <form id="f">
+      <div class="duas">
+        <label>Série nº<input name="serie" type="number" inputmode="numeric" min="1" value="${s.serie}"></label>
+        <label>Data<input name="data" type="date" value="${s.data}"></label>
+      </div>
+      <div class="duas">
+        ${cardio ? '<input type="hidden" name="reps" value="1">' : `<label>Repetições<input name="reps" type="number" inputmode="numeric" min="0" value="${s.reps}"></label>`}
+        <label>${cardio ? 'Minutos' : 'Peso (kg)'}<input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${s.peso}"></label>
+      </div>
+      <label>Exercício<select name="exercicio">${opcoes([...new Set([s.exercicio, ...cad.exercicios])], s.exercicio)}</select></label>
+      <label>Observação<input name="obs" value="${esc(s.obs || '')}" placeholder="opcional"></label>
+      ${s.erro ? `<p class="aviso">A planilha recusou: ${esc(s.erro)}</p>` : ''}
+      <div class="acoes folha-acoes"><button type="button" class="btn perigo" id="apagar">Apagar</button><button class="btn-primario">Salvar</button></div>
+    </form>`, (d) => {
+    $('#f', d).onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const dados = { id: s.id, data: f.data.value, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: f.exercicio.value,
+        serie: Number(f.serie.value) || 1, reps: Number(f.reps.value) || 0, peso: Number(String(f.peso.value).replace(',', '.')) || 0, obs: f.obs.value.trim() };
+      api.fila().filter((x) => x.erro && x.dados?.id === s.id).forEach((x) => api.tentarDeNovo(x.id));
+      d.close();
+      gravar('editarSerie', dados, `Editar ${s.exercicio}`);
+    };
+    $('#apagar', d).onclick = () => {
+      d.close();
+      gravar('apagarSerie', { id: s.id }, `Apagar ${s.exercicio}`);
+      toast('Série apagada.');
+    };
+  });
+}
+
+/* ---------------------------- descanso ---------------------------- */
+
+let tick = null;
+function iniciarDescanso(seg = Number(estado.prefs.descanso) || 90) {
+  if (seg <= 0) return;
+  estado.descansoFim = Date.now() + seg * 1000;
+  desenharDescanso();
+  clearInterval(tick);
+  tick = setInterval(desenharDescanso, 250);
+}
+function pararDescanso() { estado.descansoFim = 0; clearInterval(tick); $('#descanso').hidden = true; document.body.classList.remove('com-descanso'); }
+function desenharDescanso() {
+  const b = $('#descanso');
+  const resta = Math.ceil((estado.descansoFim - Date.now()) / 1000);
+  if (resta <= 0) { pararDescanso(); avisarFimDescanso(); return; }
+  const mm = Math.floor(resta / 60), ss = String(resta % 60).padStart(2, '0');
+  if (b.hidden || !$('.desc-t', b)) {
+    b.innerHTML = `<span>Descanso</span><b class="desc-t"></b>
+      <button data-d="-15">−15</button><button data-d="15">+15</button><button data-d="x" aria-label="Pular descanso">Pular</button>`;
+    $$('button', b).forEach((x) => {
+      x.onclick = () => { if (x.dataset.d === 'x') pararDescanso(); else { estado.descansoFim += Number(x.dataset.d) * 1000; desenharDescanso(); } };
+    });
+    b.hidden = false;
+    document.body.classList.add('com-descanso');
+  }
+  $('.desc-t', b).textContent = `${mm}:${ss}`;
+  const cron = $('#cronometro');
+  if (cron && estado.sessao) cron.textContent = duracao(estado.sessao.inicio);
+}
+function avisarFimDescanso() {
+  navigator.vibrate?.([250, 120, 250]);
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.25].forEach((t) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0.25, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + t + 0.2);
+      o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.2);
+    });
+  } catch { /* sem áudio */ }
+  toast('Descanso acabou. Próxima série!');
+}
+
+/* Tela ligada enquanto o treino está aberto (o celular não apaga entre as séries). */
+let wakeLock = null;
+async function manterTelaLigada() {
+  const quer = estado.view === 'treinar' && !!estado.sessao && document.visibilityState === 'visible';
+  try {
+    if (quer && !wakeLock && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!quer && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+}
+
+/* ============================== Histórico ============================== */
+
+function viewHistorico(c) {
+  if (estado.sessaoAberta) return viewSessao(c);
+  const todas = sessoes();
+  const treinos = [...new Set(todas.map((s) => s.treino))];
+  const lista = estado.histFiltro ? todas.filter((s) => s.treino === estado.histFiltro) : todas;
+  const porMes = new Map();
+  lista.forEach((s) => { const k = s.data.slice(0, 7); if (!porMes.has(k)) porMes.set(k, []); porMes.get(k).push(s); });
+  c.innerHTML = `
+    <div class="abas">${['', ...treinos].map((t) => `<button class="${t === estado.histFiltro ? 'ativo' : ''}" data-f="${esc(t)}">${esc(t || 'Todos')} <small>${t ? todas.filter((s) => s.treino === t).length : todas.length}</small></button>`).join('')}</div>
+    ${[...porMes].map(([k, ss]) => `<div class="card"><h3 class="cap">${MESES[Number(k.slice(5)) - 1]} ${k.slice(0, 4)} <small class="muted">· ${ss.length} treinos</small></h3>${listaSessoes(ss)}</div>`).join('') || '<p class="vazio">Nenhum treino registrado.</p>'}`;
+  $$('[data-f]', c).forEach((b) => { b.onclick = () => { estado.histFiltro = b.dataset.f; render(); }; });
+  ligarComuns(c);
+}
+
+function viewSessao(c) {
+  const s = sessoes().find((x) => x.chave === estado.sessaoAberta);
+  if (!s) { estado.sessaoAberta = null; return viewHistorico(c); }
+  const rec = recordes().eventos.filter((e) => e.data === s.data && e.tipo === 'carga');
+  c.innerHTML = `
+    <button class="link voltar" id="voltar">‹ Histórico</button>
+    <div class="card">
+      <h3>${esc(s.treino)} · ${dataLonga(s.data)}</h3>
+      <p class="muted">${esc(s.local)} · ${s.exercicios.length} exercícios · ${s.nSeries} séries · ${N(s.volume, 0)} kg de volume</p>
+      <div class="acoes"><button class="btn" id="continuar">Adicionar séries</button><button class="btn perigo" id="apagar">Apagar treino</button></div>
+    </div>
+    ${s.exercicios.map((ex) => `
+      <div class="card">
+        <div class="linha-entre"><h3>${esc(ex.nome)}</h3>${rec.some((r) => r.exercicio === ex.nome) ? '<span class="tag">🏆 recorde</span>' : ''}</div>
+        <div class="series">${ex.series.map((f) => `
+          <button class="serie feita${f.pendente ? ' pendente' : ''}" data-id="${esc(f.id)}"><span class="serie-n">${f.serie}</span>
+          <span>${C.ehCardio(ex.nome) ? `${N(f.peso)} min` : `${N(f.reps)} reps × ${kg(f.peso)}`}${f.obs ? ` <small class="muted">· ${esc(f.obs)}</small>` : ''}</span><span class="serie-ok">✎</span></button>`).join('')}</div>
+        <button class="link mt-p" data-ex="${esc(ex.nome)}">Ver progresso ›</button>
+      </div>`).join('')}`;
+  $('#voltar', c).onclick = () => { estado.sessaoAberta = null; render(); };
+  $('#continuar', c).onclick = () => continuarSessao(s);
+  $('#apagar', c).onclick = () => {
+    if (!confirm(`Apagar as ${s.nSeries} séries deste treino da planilha?`)) return;
+    s.series.forEach((x) => api.enfileirar('apagarSerie', { id: x.id }, `Apagar ${x.exercicio}`));
+    estado.sessaoAberta = null;
+    render(); sincronizar();
+  };
+  $$('.serie.feita', c).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
+  ligarComuns(c);
+}
+
+/* ============================== Progresso ============================== */
+
+function viewProgresso(c) {
+  c.innerHTML = `<div class="seg"><button data-aba="geral">Geral</button><button data-aba="exercicio">Por exercício</button></div><div id="prog"></div>`;
+  $$('[data-aba]', c).forEach((b) => {
+    b.classList.toggle('ativo', b.dataset.aba === estado.progAba);
+    b.onclick = () => { estado.progAba = b.dataset.aba; render(); };
+  });
+  const host = $('#prog', c);
+  if (estado.progAba === 'exercicio') progressoExercicio(host); else progressoGeral(host);
+}
+
+function progressoGeral(c) {
+  const ss = series(), sess = sessoes(), hoje = new Date();
+  const meta = Number(estado.prefs.metaSemanal) || 4;
+  const sems = C.semanas(sess, hoje, 12);
+  const vols = C.volumeSemanal(ss, hoje, 12);
+  const mes = hojeIso().slice(0, 7);
+  const doMes = sess.filter((s) => s.data.startsWith(mes));
+  const media = sems.reduce((a, s) => a + s.dias, 0) / sems.length;
+  const desde = C.iso(C.somarDias(hoje, -90));
+  const porTreino = new Map();
+  sess.filter((s) => s.data >= desde).forEach((s) => porTreino.set(s.treino, (porTreino.get(s.treino) || 0) + 1));
+  const porEx = new Map();
+  ss.filter((s) => s.data >= desde && !C.ehCardio(s.exercicio)).forEach((s) => porEx.set(s.exercicio, (porEx.get(s.exercicio) || 0) + 1));
+
+  c.innerHTML = `
+    <div class="tiles">
+      <div class="tile"><span>Treinos em ${MESES[hoje.getMonth()]}</span><b>${doMes.length}</b></div>
+      <div class="tile"><span>Séries em ${MESES[hoje.getMonth()]}</span><b>${doMes.reduce((a, s) => a + s.nSeries, 0)}</b></div>
+      <div class="tile"><span>Média por semana</span><b>${N(media)} dias</b><small class="muted">últimas 12 semanas</small></div>
+      <div class="tile"><span>Exercícios diferentes</span><b>${new Set(ss.map((s) => s.exercicio)).size}</b></div>
+    </div>
+    <div class="grade-inicio">
+      <div class="card"><h3>Dias treinados por semana</h3><p class="muted">Meta: ${meta} por semana</p><div id="g-dias"></div></div>
+      <div class="card"><h3>Volume por semana</h3><p class="muted">Soma de reps × kg (sem cardio)</p><div id="g-vol"></div></div>
+    </div>
+    <div class="grade-inicio">
+      <div class="card"><h3>Treinos por tipo</h3><p class="muted">Últimos 90 dias</p><div id="g-tipo"></div></div>
+      <div class="card"><h3>Exercícios mais feitos</h3><p class="muted">Séries nos últimos 90 dias · toque para ver</p><div id="g-ex"></div></div>
+    </div>`;
+  const rot = sems.map((s) => ddmm(s.inicio));
+  colunas($('#g-dias', c), { rotulos: rot, valores: sems.map((s) => s.dias), destaque: sems.length - 1, formato: (v) => `${v} ${v === 1 ? 'dia' : 'dias'}` });
+  colunas($('#g-vol', c), { rotulos: rot, valores: vols.map((v) => v.volume), destaque: vols.length - 1, unidade: 'kg' });
+  barrasHorizontais($('#g-tipo', c), { itens: [...porTreino].map(([rotulo, valor]) => ({ rotulo: esc(rotulo), valor })), formato: (v) => `${v} treinos`, vazio: 'Nenhum treino nos últimos 90 dias.' });
+  barrasHorizontais($('#g-ex', c), {
+    itens: [...porEx].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([rotulo, valor]) => ({ rotulo: esc(rotulo), valor, nome: rotulo })),
+    formato: (v) => `${v} séries`, vazio: 'Nenhuma série nos últimos 90 dias.',
+    onClick: (it) => { estado.progEx = it.nome; estado.progAba = 'exercicio'; render(); },
+  });
+}
+
+function progressoExercicio(c) {
+  const ss = series();
+  const uso = new Map();
+  ss.forEach((s) => uso.set(s.exercicio, (uso.get(s.exercicio) || 0) + 1));
+  const nomes = [...uso.keys()].sort((a, b) => a.localeCompare(b));
+  if (!nomes.length) { c.innerHTML = '<p class="vazio">Registre um treino para ver o progresso.</p>'; return; }
+  if (!uso.has(estado.progEx)) estado.progEx = [...uso].sort((a, b) => b[1] - a[1])[0][0];
+  const nome = estado.progEx;
+  const cardio = C.ehCardio(nome);
+  const h = C.historicoExercicio(ss, nome);
+  const rec = recordes().porEx[nome];
+  const ult = h[h.length - 1];
+  const primeiro = h[0];
+  const ganho = primeiro && ult && primeiro.cargaMax ? ((ult.cargaMax - primeiro.cargaMax) / primeiro.cargaMax) * 100 : null;
+
+  c.innerHTML = `
+    <label class="seletor-ex"><span class="rotulo">Exercício</span>
+      <select id="sel-ex">${nomes.map((n) => `<option${n === nome ? ' selected' : ''} value="${esc(n)}">${esc(n)} (${uso.get(n)})</option>`).join('')}</select></label>
+    <div class="tiles">
+      ${cardio ? `
+        <div class="tile"><span>Maior tempo</span><b>${N(Math.max(...h.map((d) => d.cargaMax)))} min</b></div>
+        <div class="tile"><span>Sessões</span><b>${h.length}</b></div>` : `
+        <div class="tile"><span>Recorde de carga</span><b>${kg(rec?.carga)}</b></div>
+        <div class="tile"><span>1RM estimado</span><b>${kg(rec?.rm1)}</b><small class="muted">fórmula de Epley</small></div>
+        <div class="tile"><span>Sessões</span><b>${h.length}</b><small class="muted">desde ${ddmm(primeiro.data)}/${primeiro.data.slice(2, 4)}</small></div>
+        <div class="tile"><span>Evolução da carga</span><b class="${ganho > 0 ? 'pos' : ganho < 0 ? 'neg' : ''}">${ganho == null ? '—' : `${ganho >= 0 ? '+' : ''}${N(ganho, 0)}%`}</b><small class="muted">1ª x última sessão</small></div>`}
+    </div>
+    <div class="card"><h3>${cardio ? 'Tempo por sessão' : 'Carga ao longo do tempo'}</h3><div id="g-carga"></div></div>
+    ${cardio ? '' : '<div class="card"><h3>Volume por sessão</h3><p class="muted">Soma de reps × kg</p><div id="g-vol"></div></div>'}
+    <div class="grade-inicio">
+      <div class="card"><h3>Sessões</h3>
+        <table><thead><tr><th>Data</th><th>Séries</th><th>Máx.</th></tr></thead><tbody>
+        ${[...h].reverse().slice(0, 30).map((d) => `<tr><td>${ddmm(d.data)}/${d.data.slice(2, 4)}</td><td>${d.series.map((x) => cardio ? N(x.peso) : `${N(x.reps)}×${N(x.peso)}`).join(' · ')}</td><td>${N(d.cargaMax)}</td></tr>`).join('')}
+        </tbody></table></div>
+      ${cardio ? '' : `<div class="card"><h3>Média por nº da série</h3><p class="muted">Mesma conta da tabela do Dashboard</p>
+        <table><thead><tr><th>Série</th><th>Vezes</th><th>Reps</th><th>Peso</th></tr></thead><tbody>
+        ${C.mediaPorSerie(ss.filter((s) => s.exercicio === nome)).map((m) => `<tr><td>${m.serie}ª</td><td>${m.n}</td><td>${N(m.reps)}</td><td>${kg(m.peso)}</td></tr>`).join('')}
+        </tbody></table></div>`}
+    </div>`;
+  $('#sel-ex', c).onchange = (e) => { estado.progEx = e.target.value; render(); };
+  const rot = h.map((d) => ddmm(d.data));
+  if (cardio) {
+    linhas($('#g-carga', c), { rotulos: rot, series: [{ nome: 'Minutos', cor: 'var(--s1)', valores: h.map((d) => d.cargaMax) }], unidade: 'min' });
+  } else {
+    linhas($('#g-carga', c), {
+      rotulos: rot, unidade: 'kg',
+      series: [{ nome: 'Carga máxima', cor: 'var(--s1)', valores: h.map((d) => d.cargaMax) },
+        { nome: '1RM estimado', cor: 'var(--s2)', valores: h.map((d) => Math.round(d.rm1 * 10) / 10) }],
+    });
+    colunas($('#g-vol', c), { rotulos: rot, valores: h.map((d) => d.volume), unidade: 'kg' });
+  }
+}
+
+/* ============================== Fichas ============================== */
+
+function viewFichas(c) {
+  if (estado.fichaEdit) return viewEditarFicha(c);
+  const cad = cadastro();
+  const ordem = ordemTreinos();
+  const uso = new Map();
+  series().forEach((s) => uso.set(s.exercicio, (uso.get(s.exercicio) || 0) + 1));
+  c.innerHTML = `
+    <div class="acoes topo-acoes"><button class="btn-primario" id="nova">+ Nova ficha</button></div>
+    <div class="grade-fichas">${ordem.map((t, i) => `
+      <div class="card">
+        <div class="linha-entre"><h3>${i + 1}. ${esc(t)}</h3><button class="btn" data-editar="${esc(t)}">Editar</button></div>
+        <ol class="ficha">${fichaDe(t).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+        <button class="btn largo mt-p" data-treinar="${esc(t)}">Treinar ${esc(t)}</button>
+      </div>`).join('')}</div>
+    <p class="dica">A ordem das fichas é a ordem da rotação: o app sugere o treino seguinte ao último que você fez.</p>
+    <div class="grade-inicio mt">
+      <div class="card"><div class="linha-entre"><h3>Exercícios cadastrados <small class="muted">${cad.exercicios.length}</small></h3><button class="btn" id="add-ex">+ Novo</button></div>
+        <ul class="lista lista-rolavel">${cad.exercicios.map((x) => `<li class="item" data-ex="${esc(x)}"><div class="item-txt"><b>${esc(x)}</b><small>${uso.get(x) ? `${uso.get(x)} séries` : 'nunca feito'}</small></div></li>`).join('')}</ul></div>
+      <div class="card"><div class="linha-entre"><h3>Locais</h3><button class="btn" id="add-local">+ Novo</button></div>
+        <ul class="lista">${cad.locais.map((x) => `<li class="item"><div class="item-txt"><b>${esc(x)}</b></div></li>`).join('')}</ul>
+        <div class="linha-entre mt"><h3>Alunos</h3><button class="btn" id="add-aluno">+ Novo</button></div>
+        <ul class="lista">${cad.alunos.map((x) => `<li class="item"><div class="item-txt"><b>${esc(x)}</b></div></li>`).join('')}</ul></div>
+    </div>`;
+  $('#nova', c).onclick = () => { estado.fichaEdit = { treino: '', exercicios: [], nova: true }; render(); };
+  $$('[data-editar]', c).forEach((b) => { b.onclick = () => { estado.fichaEdit = { treino: b.dataset.editar, exercicios: [...fichaDe(b.dataset.editar)], nova: false }; render(); }; });
+  $$('[data-treinar]', c).forEach((b) => {
+    b.onclick = () => {
+      if (estado.sessao && !confirm(`Há um treino ${estado.sessao.treino} em andamento. Trocar por ${b.dataset.treinar}?`)) return;
+      iniciarSessao({ treino: b.dataset.treinar }); irPara('treinar');
+    };
+  });
+  const novoNome = (tipo, rotulo) => () => {
+    const nome = prompt(rotulo)?.trim();
+    if (nome) gravar('addCadastro', { tipo, nome }, `${rotulo} ${nome}`);
+  };
+  $('#add-ex', c).onclick = novoNome('exercicio', 'Nome do exercício');
+  $('#add-local', c).onclick = novoNome('local', 'Nome do local');
+  $('#add-aluno', c).onclick = novoNome('aluno', 'Nome do aluno');
+  ligarComuns(c);
+}
+
+function viewEditarFicha(c) {
+  const f = estado.fichaEdit;
+  c.innerHTML = `
+    <button class="link voltar" id="voltar">‹ Fichas</button>
+    <div class="card">
+      ${f.nova ? '<label class="form-l">Nome do treino<input id="nome" placeholder="Ex.: Push, Upper, A" value="' + esc(f.treino) + '"></label>' : `<h3>${esc(f.treino)}</h3>`}
+      <p class="muted">Ordem em que você faz os exercícios.</p>
+      <ul class="lista">${f.exercicios.map((x, i) => `
+        <li class="item"><span class="avatar">${i + 1}</span><div class="item-txt"><b>${esc(x)}</b></div>
+          <button class="icone peq" data-mover="${i}" data-d="-1" aria-label="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="icone peq" data-mover="${i}" data-d="1" aria-label="Descer" ${i === f.exercicios.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="icone peq" data-tirar="${i}" aria-label="Tirar da ficha">✕</button></li>`).join('') || '<p class="vazio">Nenhum exercício ainda.</p>'}</ul>
+      <button class="btn largo mt-p" id="add">+ Adicionar exercício</button>
+      <div class="acoes folha-acoes">${f.nova ? '' : '<button class="btn perigo" id="apagar">Apagar ficha</button>'}<button class="btn-primario" id="salvar">Salvar ficha</button></div>
+    </div>`;
+  const nomeIn = $('#nome', c);
+  if (nomeIn) nomeIn.oninput = () => { f.treino = nomeIn.value; };
+  $('#voltar', c).onclick = () => { estado.fichaEdit = null; render(); };
+  $$('[data-mover]', c).forEach((b) => {
+    b.onclick = () => { const i = +b.dataset.mover, j = i + +b.dataset.d; [f.exercicios[i], f.exercicios[j]] = [f.exercicios[j], f.exercicios[i]]; render(); };
+  });
+  $$('[data-tirar]', c).forEach((b) => { b.onclick = () => { f.exercicios.splice(+b.dataset.tirar, 1); render(); }; });
+  $('#add', c).onclick = () => escolherExercicio((nome) => { if (!f.exercicios.includes(nome)) f.exercicios.push(nome); render(); }, { mostrarFicha: false });
+  $('#salvar', c).onclick = () => {
+    const treino = f.treino.trim();
+    if (!treino) return toast('Dê um nome ao treino.', { erro: true });
+    if (f.nova && ordemTreinos().some((t) => t.toLowerCase() === treino.toLowerCase())) return toast('Já existe uma ficha com esse nome.', { erro: true });
+    estado.fichaEdit = null;
+    gravar('salvarFicha', { treino, exercicios: f.exercicios }, `Ficha ${treino}`);
+    toast('Ficha salva.');
+  };
+  const ap = $('#apagar', c);
+  if (ap) ap.onclick = () => {
+    if (!confirm(`Apagar a ficha ${f.treino}? O histórico dos treinos continua na planilha.`)) return;
+    estado.fichaEdit = null;
+    gravar('apagarFicha', { treino: f.treino }, `Apagar ficha ${f.treino}`);
+  };
+}
+
+/* ============================== Configurações ============================== */
+
+function viewConfig(c) {
+  const cx = api.conexao(), p = estado.prefs, cad = cadastro();
+  const f = api.fila();
+  c.innerHTML = `
+    ${!api.conectado() ? '<div class="aviso">Para começar, cole o endereço da API e o token (estão no README do projeto).</div>' : ''}
+    <form class="card form" id="f-con">
+      <h3>Conexão com a planilha</h3>
+      <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
+      <label>Token<input name="token" value="${esc(cx.token || '')}" type="password" autocomplete="off"></label>
+      <div class="acoes"><button class="btn-primario">Salvar e testar</button></div>
+    </form>
+    <form class="card form" id="f-prefs">
+      <h3>Preferências deste aparelho</h3>
+      <div class="duas">
+        <label>Aluno<select name="aluno">${opcoes(cad.alunos, alunoPadrao())}</select></label>
+        <label>Local padrão<select name="local"><option value="">o último usado</option>${cad.locais.map((x) => `<option${x === p.local ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+      </div>
+      <div class="duas">
+        <label>Meta de dias por semana<input name="metaSemanal" type="number" min="1" max="7" value="${p.metaSemanal}"></label>
+        <label>Descanso entre séries (s)<input name="descanso" type="number" min="0" step="15" value="${p.descanso}"></label>
+      </div>
+      <div class="duas">
+        <label>Reps para subir a carga<input name="repsAlvo" type="number" min="1" value="${p.repsAlvo}"></label>
+        <label>Quanto subir (kg)<input name="passo" type="number" min="0.5" step="0.5" value="${p.passo}"></label>
+      </div>
+      <p class="dica">Quando você bate as reps em todas as séries, o app sugere subir a carga na próxima vez.</p>
+      <div class="acoes"><button class="btn-primario">Salvar</button></div>
+    </form>
+    <div class="card">
+      <h3>Envios pendentes</h3>
+      ${f.length ? `<ul class="lista">${f.map((x) => `<li class="item"><div class="item-txt"><b>${esc(x.resumo || x.acao)}</b><small>${x.erro ? `<span class="neg">${esc(x.erro)}</span>` : 'aguardando conexão'}</small></div>
+        ${x.erro ? `<button class="btn" data-de-novo="${x.id}">Tentar</button>` : ''}<button class="btn perigo" data-descartar="${x.id}">Descartar</button></li>`).join('')}</ul>` : '<p class="vazio">Tudo enviado para a planilha.</p>'}
+    </div>
+    <p class="dica">Versão ${esc(VERSAO_APP)}${estado.dados?.lidoEm ? ` · dados lidos em ${new Date(estado.dados.lidoEm).toLocaleString('pt-BR')}` : ''}</p>`;
+
+  $('#f-con', c).onsubmit = async (e) => {
+    e.preventDefault();
+    api.salvarConexao(e.target.url.value, e.target.token.value);
+    setCarregando(true);
+    try {
+      await carregarDados();
+      toast(`Conectado! ${estado.dados.series.length} séries carregadas.`);
+      irPara('inicio');
+    } catch (err) { toast(err.message, { erro: true, tempo: 6000 }); } finally { setCarregando(false); }
+  };
+  $('#f-prefs', c).onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    for (const [k, v] of fd) estado.prefs[k] = ['aluno', 'local'].includes(k) ? v : Number(v);
+    salvarPrefs();
+    toast('Preferências salvas.');
+  };
+  $$('[data-descartar]', c).forEach((b) => { b.onclick = () => { if (confirm('Descartar este envio? Ele não vai para a planilha.')) { api.descartar(b.dataset.descartar); render(); } }; });
+  $$('[data-de-novo]', c).forEach((b) => { b.onclick = () => { api.tentarDeNovo(b.dataset.deNovo); sincronizar(); render(); }; });
+}
+
+/* ============================== início ============================== */
+
+async function verificarVersao() {
+  if (VERSAO_APP === 'dev') return;
+  try {
+    const r = await fetch('version.json', { cache: 'no-store' });
+    const { versao } = await r.json();
+    if (versao && versao !== VERSAO_APP && sessionStorage.getItem('treino_recarregou') !== versao) {
+      sessionStorage.setItem('treino_recarregou', versao);
+      if (api.fila().some((x) => !x.erro)) await sincronizar(false).catch(() => null);
+      location.reload();
+    }
+  } catch { /* offline */ }
+}
+
+/** Link de configuração: #config?url=...&token=... (não vai para servidor nenhum). */
+function lerLinkConfig() {
+  const m = location.hash.match(/^#config\?(.*)$/);
+  if (!m) return;
+  const p = new URLSearchParams(m[1]);
+  if (p.get('url') && p.get('token')) {
+    api.salvarConexao(p.get('url'), p.get('token'));
+    history.replaceState(null, '', '#inicio');
+    toast('Conexão configurada.');
+  }
+}
+
+function iniciar() {
+  lerLinkConfig();
+  $$('[data-view]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); irPara(b.dataset.view); }; });
+  $('#btn-atualizar').onclick = () => atualizarTudo();
+  $('#fila-badge').onclick = () => irPara('config');
+  window.addEventListener('online', () => sincronizar());
+  window.addEventListener('hashchange', () => irPara(location.hash.slice(1)));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { sincronizar(); verificarVersao(); if (estado.descansoFim) desenharDescanso(); }
+    wakeLock = null;
+    manterTelaLigada();
+  });
+  setInterval(() => { const cr = $('#cronometro'); if (cr && estado.sessao) cr.textContent = duracao(estado.sessao.inicio); }, 30000);
+  estado.view = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'inicio';
+  render();
+  atualizarTudo();
+  verificarVersao();
+  if ('serviceWorker' in navigator && VERSAO_APP !== 'dev') navigator.serviceWorker.register('sw.js').catch(() => null);
+}
+
+iniciar();
