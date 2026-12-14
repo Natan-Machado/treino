@@ -3,7 +3,7 @@ import * as C from './calc.js';
 import { linhas, colunas, barrasHorizontais } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = 'dev';
+const VERSAO_APP = '2026-12-14-2045';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
