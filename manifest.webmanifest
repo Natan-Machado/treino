@@ -1,4 +1,5 @@
 {
+  "id": "/treino/",
   "name": "Meu Treino",
   "short_name": "Treino",
   "description": "Acompanhamento de treinos ligado à sua planilha do Google.",

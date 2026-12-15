@@ -3,7 +3,7 @@ import * as C from './calc.js';
 import { linhas, colunas, barrasHorizontais } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2126';
+const VERSAO_APP = '2026-12-14-2135';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -909,7 +909,20 @@ function cardInstalar() {
 
 function ligarInstalar(c) {
   const b = $('#btn-instalar', c);
-  if (b) b.onclick = async () => { const p = pedidoInstalar; pedidoInstalar = null; await p.prompt(); render(); };
+  if (b) b.onclick = async () => {
+    const p = pedidoInstalar;
+    pedidoInstalar = null;
+    try {
+      await p.prompt();
+      const { outcome } = await p.userChoice;
+      toast(outcome === 'accepted'
+        ? 'Instalando… o ícone "Treino" aparece na tela inicial em alguns segundos.'
+        : 'Instalação cancelada. Dá para instalar depois pelo menu ⋮ > Instalar app.', { tempo: 7000 });
+    } catch (e) {
+      toast('O Chrome não abriu a instalação. Use o menu ⋮ > Instalar app.', { erro: true, tempo: 7000 });
+    }
+    render();
+  };
 }
 
 /* ============================== Configurações ============================== */
