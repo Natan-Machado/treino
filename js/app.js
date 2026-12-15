@@ -1,9 +1,10 @@
 import * as api from './api.js';
 import * as C from './calc.js';
 import { linhas, colunas, barrasHorizontais } from './charts.js';
+import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2135';
+const VERSAO_APP = '2026-12-14-2152';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -19,7 +20,8 @@ const kg = (v) => `${N(v)} kg`;
 /* ============================== estado ============================== */
 
 const K_PREFS = 'treino_prefs', K_SESSAO = 'treino_sessao';
-const PREFS_PADRAO = { aluno: '', local: '', metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5 };
+const LOCAL_PADRAO = 'Smart Fit (T2)';
+const PREFS_PADRAO = { aluno: '', local: LOCAL_PADRAO, metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5 };
 const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
 
 const estado = {
@@ -35,6 +37,8 @@ const estado = {
   fichaEdit: null,                 // { treino, exercicios, nova }
   descansoFim: 0,
 };
+
+if (!estado.prefs.local) estado.prefs.local = LOCAL_PADRAO;
 
 function salvarPrefs() { localStorage.setItem(K_PREFS, JSON.stringify(estado.prefs)); }
 function salvarSessao() {
@@ -99,7 +103,9 @@ function ordemTreinos() {
 }
 function fichaDe(treino) { return cadastro().fichas.find((f) => f.treino === treino)?.exercicios || []; }
 function alunoPadrao() { const c = cadastro(); return estado.prefs.aluno || c.alunos[0] || ''; }
-function localPadrao() { return estado.prefs.local || sessoes()[0]?.local || cadastro().locais[0] || ''; }
+function localPadrao() { return estado.prefs.local || LOCAL_PADRAO; }
+/** Locais do cadastro + o padrão (mesmo que ainda não esteja no cadastro). */
+function locais() { const l = cadastro().locais; return l.includes(localPadrao()) ? l : [localPadrao(), ...l]; }
 
 /* ============================== util UI ============================== */
 
@@ -383,19 +389,22 @@ function cartaoExercicio(nome, feitas, recorde) {
   const rasc = estado.rascunho[nome] || {};
   const reps = rasc.reps ?? pre.reps, peso = rasc.peso ?? pre.peso;
   const concluido = ult ? feitas.length >= ult.series.length : feitas.length >= 3;
+  const antes = ult?.series.find((x) => x.serie === prox);
 
   const el = document.createElement('section');
   el.className = 'card ex' + (concluido ? ' concluido' : '');
   el.innerHTML = `
     <div class="linha-entre ex-topo"><h3>${esc(nome)}</h3>
       <button class="link" data-hist>${recorde?.carga ? `🏆 ${kg(recorde.carga)}` : 'Histórico'}</button></div>
-    ${ult ? `<p class="ultima">Última vez (${ddmm(ult.data)}): ${ult.series.map((x) => cardio ? `${N(x.peso)} min` : `${N(x.reps)}×${N(x.peso)}`).join(' · ')}</p>` : '<p class="ultima">Primeira vez neste exercício.</p>'}
+    ${ult ? `<div class="ultima-box"><div class="ultima-tit">Última vez · ${dataLonga(ult.data)}</div>
+      <div class="ultima-grade">${ult.series.map((x) => `<span${x.serie === prox ? ' class="agora"' : ''}><small>${x.serie}ª série</small>${fmtSerie(x, cardio)}</span>`).join('')}</div></div>`
+      : '<p class="ultima">Primeira vez neste exercício.</p>'}
     ${sug ? `<p class="sugestao">↑ ${esc(sug.texto)}</p>` : ''}
     <div class="series">
       ${feitas.map((f) => `
         <button class="serie feita${f.pendente ? ' pendente' : ''}${f.erro ? ' com-erro' : ''}" data-id="${esc(f.id)}">
           <span class="serie-n">${f.serie}</span>
-          <span>${cardio ? `${N(f.peso)} min` : `${N(f.reps)} reps × ${kg(f.peso)}`}</span>
+          <span>${fmtSerie(f, cardio)} ${comparar(f, ult?.series.find((x) => x.serie === f.serie), cardio)}</span>
           <span class="serie-ok">${f.erro ? '⚠️' : f.pendente ? '⏳' : '✓'}</span>
         </button>`).join('')}
       <form class="serie nova">
@@ -404,6 +413,7 @@ function cartaoExercicio(nome, feitas, recorde) {
         <label><input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${esc(peso)}" placeholder="${cardio ? 'min' : 'kg'}" aria-label="${cardio ? 'Minutos' : 'Peso em kg'}"><small>${cardio ? 'min' : 'kg'}</small></label>
         <button class="btn-ok" aria-label="Salvar série ${prox}">✓</button>
       </form>
+      ${antes ? `<p class="antes">Na última vez, ${prox}ª série: <b>${fmtSerie(antes, cardio)}</b></p>` : ''}
     </div>`;
 
   const form = $('form', el);
@@ -417,11 +427,23 @@ function cartaoExercicio(nome, feitas, recorde) {
     const bateu = !cardio && recorde && p > recorde.carga;
     gravar('addSerie', dados, `${nome} ${r}×${p}`);
     if (bateu) toast(`🏆 Novo recorde em ${nome}: ${kg(p)}!`, { tempo: 5000 });
-    if (!cardio) iniciarDescanso();
+    if (!cardio) iniciarDescanso(undefined, `${nome}: ${prox + 1}ª série`);
   };
   $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
   $('[data-hist]', el).onclick = () => { estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
   return el;
+}
+
+const fmtSerie = (x, cardio) => (cardio ? `${N(x.peso)} min` : `${N(x.reps)} reps × ${kg(x.peso)}`);
+
+/** Diferença para a mesma série da última vez: carga primeiro, depois reps. */
+function comparar(at, ant, cardio) {
+  if (!ant) return '';
+  const dp = (at.peso || 0) - (ant.peso || 0), dr = (at.reps || 0) - (ant.reps || 0);
+  const tag = (v, txt) => `<small class="dif ${v > 0 ? 'pos' : 'neg'}">${v > 0 ? '▲ +' : '▼ −'}${txt}</small>`;
+  if (dp) return tag(dp, `${N(Math.abs(dp))} ${cardio ? 'min' : 'kg'}`);
+  if (!cardio && dr) return tag(dr, `${Math.abs(dr)} ${Math.abs(dr) === 1 ? 'rep' : 'reps'}`);
+  return '<small class="dif muted">= igual</small>';
 }
 
 function viewEscolherTreino(c) {
@@ -437,7 +459,7 @@ function viewEscolherTreino(c) {
       <div class="chips grandes">${ordem.map((t) => `<button type="button" class="chip${t === prox ? ' ativo' : ''}" data-treino="${esc(t)}">${esc(t)}${t === prox ? ' <small>sugerido</small>' : ''}</button>`).join('') || '<p class="vazio">Crie uma ficha em Fichas para começar.</p>'}</div>
       <div class="duas">
         <label>Data<input type="date" name="data" value="${hojeIso()}" max="${hojeIso()}"></label>
-        <label>Local<select name="local">${opcoes(cad.locais, localPadrao())}</select></label>
+        <label>Local<select name="local">${opcoes(locais(), localPadrao())}</select></label>
       </div>
       ${cad.alunos.length > 1 ? `<label>Aluno<select name="aluno">${opcoes(cad.alunos, alunoPadrao())}</select></label>` : ''}
       <button class="btn-primario largo" ${ordem.length ? '' : 'disabled'}>Começar treino</button>
@@ -475,7 +497,7 @@ function editarSessao() {
     <form id="f">
       <label>Treino<select name="treino">${opcoes([...new Set([...ordemTreinos(), s.treino])], s.treino)}</select></label>
       <div class="duas"><label>Data<input type="date" name="data" value="${s.data}"></label>
-      <label>Local<select name="local">${opcoes(cad.locais, s.local)}</select></label></div>
+      <label>Local<select name="local">${opcoes([...new Set([s.local, ...locais()])], s.local)}</select></label></div>
       ${feitas.length ? `<p class="dica">As ${feitas.length} séries já salvas também mudam de treino/data/local.</p>` : ''}
       <div class="acoes folha-acoes"><button type="button" class="btn perigo" id="descartar">Descartar treino</button><button class="btn-primario">Salvar</button></div>
     </form>`, (d) => {
@@ -514,10 +536,19 @@ function finalizarSessao() {
     </div>
     ${novos.length ? `<h3>🏆 Recordes de hoje</h3><ul class="lista">${novos.map((r) => `<li class="item"><div class="item-txt"><b>${esc(r.exercicio)}</b><small>${kg(r.antes)} → ${kg(r.valor)}</small></div></li>`).join('')}</ul>` : ''}
     ${!feitas.length ? '<p class="aviso">Nenhuma série registrada neste treino.</p>' : ''}
+    ${feitas.length ? '<button class="btn largo mt-p" id="rel">📸 Relatório para o GymRats</button>' : ''}
     <div class="acoes folha-acoes"><button class="btn" data-fechar>Voltar ao treino</button><button class="btn-primario" id="ok">Finalizar</button></div>`, (d) => {
-    $('#ok', d).onclick = () => {
+    const encerrar = () => {
+      if (feitas.length) guardarDuracao(`${s.data}|${s.treino}|${s.aluno || ''}`, s.inicio);
       estado.sessao = null; estado.rascunho = {}; salvarSessao(); pararDescanso();
-      d.close(); irPara('inicio');
+    };
+    $('#ok', d).onclick = () => { encerrar(); d.close(); irPara('inicio'); };
+    const rel = $('#rel', d);
+    if (rel) rel.onclick = () => {
+      const chave = `${s.data}|${s.treino}|${s.aluno || ''}`;
+      encerrar();
+      irPara('inicio');
+      abrirRelatorio(chave);
     };
   });
 }
@@ -591,27 +622,110 @@ function editarSerie(s) {
   });
 }
 
+/* ---------------------------- relatório ---------------------------- */
+
+const K_DURACAO = 'treino_duracoes';
+function guardarDuracao(chave, inicio) {
+  const d = lerJSON(K_DURACAO, {});
+  d[chave] = Math.round((Date.now() - inicio) / 60000);
+  const ks = Object.keys(d);
+  if (ks.length > 200) ks.slice(0, ks.length - 200).forEach((k) => delete d[k]);
+  localStorage.setItem(K_DURACAO, JSON.stringify(d));
+}
+function duracaoTexto(min) {
+  if (min == null) return '';
+  return min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`;
+}
+
+/** Monta e mostra o relatório de uma sessão (imagem + texto) para compartilhar. */
+async function abrirRelatorio(chave) {
+  const s = sessoes().find((x) => x.chave === chave);
+  if (!s) return toast('Treino não encontrado.', { erro: true });
+  const prs = new Set(recordes().eventos.filter((e) => e.data === s.data && e.tipo === 'carga').map((e) => e.exercicio));
+  const r = {
+    treino: s.treino, dataTxt: dataLonga(s.data), local: s.local,
+    duracao: duracaoTexto(lerJSON(K_DURACAO, {})[chave]),
+    nSeries: s.nSeries, volume: s.volume,
+    exercicios: s.exercicios.map((e) => ({ nome: e.nome, cardio: C.ehCardio(e.nome), recorde: prs.has(e.nome), series: e.series })),
+  };
+  const cv = Rel.imagem(r);
+  const blob = await Rel.blobDe(cv);
+  const arquivo = new File([blob], `treino-${s.data}.png`, { type: 'image/png' });
+  const url = URL.createObjectURL(blob);
+  const txt = Rel.texto(r);
+  const podeCompartilhar = navigator.canShare?.({ files: [arquivo] });
+  abrirDialogo(`${topoDialogo('Relatório do treino')}
+    <img class="rel-img" src="${url}" alt="Relatório do treino ${esc(s.treino)}">
+    <div class="acoes">
+      ${podeCompartilhar ? '<button class="btn-primario" id="r-share">Compartilhar imagem</button>' : ''}
+      <a class="btn" id="r-baixar" href="${url}" download="treino-${s.data}.png">Baixar imagem</a>
+      <button class="btn" id="r-texto">Copiar texto</button>
+    </div>
+    <p class="dica">No GymRats: toque em <b>Compartilhar imagem</b> e escolha o GymRats, ou baixe a imagem e anexe no check-in. O texto vai junto como legenda.</p>`, (d) => {
+    const sh = $('#r-share', d);
+    if (sh) sh.onclick = async () => {
+      try { await navigator.share({ files: [arquivo], text: txt }); } catch (e) { if (e.name !== 'AbortError') toast('Não deu para compartilhar. Use Baixar imagem.', { erro: true }); }
+    };
+    $('#r-texto', d).onclick = async () => {
+      try { await navigator.clipboard.writeText(txt); toast('Texto copiado.'); } catch { prompt('Copie o texto:', txt); }
+    };
+    d.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+  });
+}
+
 /* ---------------------------- descanso ---------------------------- */
 
 let tick = null;
-function iniciarDescanso(seg = Number(estado.prefs.descanso) || 90) {
+function iniciarDescanso(seg, proximo = '') {
+  seg = seg ?? (Number(estado.prefs.descanso) || 90);
   if (seg <= 0) return;
   estado.descansoFim = Date.now() + seg * 1000;
+  estado.descansoProximo = proximo;
+  pedirPermissaoAviso();
+  agendarAviso();
   desenharDescanso();
   clearInterval(tick);
   tick = setInterval(desenharDescanso, 250);
 }
-function pararDescanso() { estado.descansoFim = 0; clearInterval(tick); $('#descanso').hidden = true; document.body.classList.remove('com-descanso'); }
+function pararDescanso(cancelarAviso = true) {
+  estado.descansoFim = 0; clearInterval(tick);
+  $('#descanso').hidden = true; document.body.classList.remove('com-descanso');
+  if (cancelarAviso) mensagemSW({ tipo: 'cancelar-descanso' });
+}
+
+/*
+ * Aviso com o app em segundo plano: quem conta o tempo é o service worker, que
+ * mostra uma notificação do sistema (vibra e aparece por cima de outro app).
+ * Com o app na tela, o próprio app apita e vibra.
+ */
+function mensagemSW(msg) {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.ready.then((r) => r.active?.postMessage(msg)).catch(() => null);
+}
+function agendarAviso() {
+  if (!estado.descansoFim) return;
+  mensagemSW({ tipo: 'descanso', fim: estado.descansoFim, texto: estado.descansoProximo ? `Próxima: ${estado.descansoProximo}` : 'Hora da próxima série' });
+}
+function statusAviso() {
+  if (!('Notification' in window)) return 'Este navegador não mostra notificações.';
+  return { granted: '✅ Notificações liberadas.', denied: '⛔ Notificações bloqueadas para este app.', default: 'O app vai pedir permissão no primeiro descanso.' }[Notification.permission];
+}
+function pedirPermissaoAviso() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  Notification.requestPermission().then((p) => {
+    if (p !== 'granted') toast('Sem permissão de notificação, o fim do descanso só avisa com o app aberto.', { tempo: 6000 });
+  }).catch(() => null);
+}
 function desenharDescanso() {
   const b = $('#descanso');
   const resta = Math.ceil((estado.descansoFim - Date.now()) / 1000);
-  if (resta <= 0) { pararDescanso(); avisarFimDescanso(); return; }
+  if (resta <= 0) { pararDescanso(false); if (document.visibilityState === 'visible') avisarFimDescanso(); return; }
   const mm = Math.floor(resta / 60), ss = String(resta % 60).padStart(2, '0');
   if (b.hidden || !$('.desc-t', b)) {
     b.innerHTML = `<span>Descanso</span><b class="desc-t"></b>
       <button data-d="-15">−15</button><button data-d="15">+15</button><button data-d="x" aria-label="Pular descanso">Pular</button>`;
     $$('button', b).forEach((x) => {
-      x.onclick = () => { if (x.dataset.d === 'x') pararDescanso(); else { estado.descansoFim += Number(x.dataset.d) * 1000; desenharDescanso(); } };
+      x.onclick = () => { if (x.dataset.d === 'x') pararDescanso(); else { estado.descansoFim += Number(x.dataset.d) * 1000; agendarAviso(); desenharDescanso(); } };
     });
     b.hidden = false;
     document.body.classList.add('com-descanso');
@@ -671,7 +785,7 @@ function viewSessao(c) {
     <div class="card">
       <h3>${esc(s.treino)} · ${dataLonga(s.data)}</h3>
       <p class="muted">${esc(s.local)} · ${s.exercicios.length} exercícios · ${s.nSeries} séries · ${N(s.volume, 0)} kg de volume</p>
-      <div class="acoes"><button class="btn" id="continuar">Adicionar séries</button><button class="btn perigo" id="apagar">Apagar treino</button></div>
+      <div class="acoes"><button class="btn" id="relatorio">📸 Relatório</button><button class="btn" id="continuar">Adicionar séries</button><button class="btn perigo" id="apagar">Apagar treino</button></div>
     </div>
     ${s.exercicios.map((ex) => `
       <div class="card">
@@ -683,6 +797,7 @@ function viewSessao(c) {
       </div>`).join('')}`;
   $('#voltar', c).onclick = () => { estado.sessaoAberta = null; render(); };
   $('#continuar', c).onclick = () => continuarSessao(s);
+  $('#relatorio', c).onclick = () => abrirRelatorio(s.chave);
   $('#apagar', c).onclick = () => {
     if (!confirm(`Apagar as ${s.nSeries} séries deste treino da planilha?`)) return;
     s.series.forEach((x) => api.enfileirar('apagarSerie', { id: x.id }, `Apagar ${x.exercicio}`));
@@ -943,7 +1058,7 @@ function viewConfig(c) {
       <h3>Preferências deste aparelho</h3>
       <div class="duas">
         <label>Aluno<select name="aluno">${opcoes(cad.alunos, alunoPadrao())}</select></label>
-        <label>Local padrão<select name="local"><option value="">o último usado</option>${cad.locais.map((x) => `<option${x === p.local ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+        <label>Local padrão<select name="local">${opcoes(locais(), localPadrao())}</select></label>
       </div>
       <div class="duas">
         <label>Meta de dias por semana<input name="metaSemanal" type="number" min="1" max="7" value="${p.metaSemanal}"></label>
@@ -957,6 +1072,12 @@ function viewConfig(c) {
       <div class="acoes"><button class="btn-primario">Salvar</button></div>
     </form>
     <div class="card">
+      <h3>Aviso do fim do descanso</h3>
+      <p class="muted" id="aviso-status">${statusAviso()}</p>
+      <button class="btn" id="testar-aviso">Testar aviso (5 s)</button>
+      <p class="dica">Toque em testar e saia do app (vá para outro app ou bloqueie a tela): em 5 segundos chega a notificação.</p>
+    </div>
+    <div class="card">
       <h3>Envios pendentes</h3>
       ${f.length ? `<ul class="lista">${f.map((x) => `<li class="item"><div class="item-txt"><b>${esc(x.resumo || x.acao)}</b><small>${x.erro ? `<span class="neg">${esc(x.erro)}</span>` : 'aguardando conexão'}</small></div>
         ${x.erro ? `<button class="btn" data-de-novo="${x.id}">Tentar</button>` : ''}<button class="btn perigo" data-descartar="${x.id}">Descartar</button></li>`).join('')}</ul>` : '<p class="vazio">Tudo enviado para a planilha.</p>'}
@@ -964,6 +1085,14 @@ function viewConfig(c) {
     <p class="dica">Versão ${esc(VERSAO_APP)}${estado.dados?.lidoEm ? ` · dados lidos em ${new Date(estado.dados.lidoEm).toLocaleString('pt-BR')}` : ''}</p>`;
 
   ligarInstalar(c);
+  $('#testar-aviso', c).onclick = async () => {
+    if (!('Notification' in window)) return toast('Este navegador não tem notificações.', { erro: true });
+    if (Notification.permission === 'default') await Notification.requestPermission();
+    $('#aviso-status', c).textContent = statusAviso();
+    if (Notification.permission !== 'granted') return toast('Notificações bloqueadas: libere em Configurações do Android > Apps > Treino (ou Chrome) > Notificações.', { erro: true, tempo: 8000 });
+    mensagemSW({ tipo: 'descanso', fim: Date.now() + 5000, texto: 'Teste: o aviso está funcionando', sempre: true });
+    toast('Aviso marcado para daqui a 5 s. Pode sair do app.');
+  };
   $('#f-con', c).onsubmit = async (e) => {
     e.preventDefault();
     api.salvarConexao(e.target.url.value, e.target.token.value);

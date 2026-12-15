@@ -309,3 +309,15 @@ button.serie { cursor: pointer; }
 @media (min-width: 900px) { .descanso { bottom: 24px; margin-left: 120px; } }
 body.com-descanso .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 @media (min-width: 900px) { body.com-descanso .toast { bottom: 90px; } }
+
+/* última vez, por série */
+.ultima-box { background: var(--surface-2); border-radius: 12px; padding: 8px 10px; margin: 4px 0 6px; }
+.ultima-tit { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.ultima-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.ultima-grade span { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ultima-grade span.agora { border-color: var(--accent); }
+.ultima-grade small { display: block; font-size: 11px; color: var(--ink-2); font-weight: 400; }
+.dif { font-size: 12px; font-weight: 600; margin-left: 4px; white-space: nowrap; }
+.antes { font-size: 12.5px; color: var(--ink-2); margin: 0 0 0 40px; }
+.rel-img { width: 100%; border-radius: 12px; display: block; margin-bottom: 4px; }
+a.btn { color: var(--ink); display: inline-block; }

@@ -31,7 +31,8 @@ export function sessoes(series) {
   for (const s of series) {
     const k = chaveSessao(s);
     if (!mapa.has(k)) mapa.set(k, { chave: k, data: s.data, treino: s.treino, aluno: s.aluno, local: s.local, series: [] });
-    mapa.get(k).series.push(s);
+    const ses = mapa.get(k);
+    ses.series.push(s);
   }
   const out = [...mapa.values()];
   for (const ses of out) {
@@ -44,7 +45,10 @@ export function sessoes(series) {
     ses.volume = ses.series.reduce((a, s) => a + volume(s), 0);
     ses.nSeries = ses.series.length;
   }
-  return out.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+  // Mais recente primeiro; no mesmo dia, o que foi registrado por último vem antes.
+  const ult = new Map();
+  series.forEach((s, i) => ult.set(chaveSessao(s), i));
+  return out.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : ult.get(b.chave) - ult.get(a.chave)));
 }
 
 /**
