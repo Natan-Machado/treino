@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2315';
+const VERSAO_APP = '2026-12-14-2350';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1070,7 +1070,8 @@ function cardInstalar() {
   } else if (dentroDeApp) {
     corpo = '<p class="muted">Você abriu o link dentro de outro app (WhatsApp, Instagram...), que não instala. Toque em <b>⋮</b> e escolha <b>Abrir no Chrome</b> (ou no Safari, no iPhone). Lá aparece a opção de instalar.</p>';
   } else if (ios) {
-    corpo = '<p class="muted">No iPhone, abra este endereço no <b>Safari</b>, toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>';
+    corpo = '<p class="muted">No iPhone, abra este endereço no <b>Safari</b>, toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>'
+      + (api.conectado() ? '<p class="muted">O app instalado começa desconectado (o iPhone separa os dados do Safari). Antes de instalar, toque em <b>Copiar link de acesso</b>; depois abra o app pelo ícone e toque em <b>Colar link de acesso</b>.</p><button type="button" class="btn" data-copiar-acesso>🔗 Copiar link de acesso</button>' : '');
   } else {
     corpo = '<p class="muted">No Chrome, toque em <b>⋮</b> e depois em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>. Se não aparecer, navegue um pouco no app e tente de novo: o Chrome só libera a opção depois de alguns segundos de uso.</p>';
   }
@@ -1140,7 +1141,12 @@ function viewConfig(c) {
   const cx = api.conexao(), p = estado.prefs, cad = cadastro();
   const f = api.fila();
   c.innerHTML = `
-    ${!api.conectado() ? '<div class="aviso">Para começar, cole o endereço da API e o token (estão no README do projeto).</div>' : ''}
+    ${!api.conectado() ? `<div class="card form acesso">
+      <h3>Recebeu um link de acesso?</h3>
+      <p class="muted">Copie o link (no WhatsApp: segure a mensagem e toque em <b>Copiar</b>) e depois toque no botão.</p>
+      <button type="button" class="btn-primario largo" id="colar-acesso">📋 Colar link de acesso</button>
+      <label>Ou cole aqui<input id="link-acesso" placeholder="https://natan-machado.github.io/treino/#config?..." autocomplete="off"></label>
+    </div>` : ''}
     ${cardInstalar()}
     ${cardPerfis()}
     <form class="card form" id="f-con">
@@ -1148,7 +1154,8 @@ function viewConfig(c) {
       <label>Nome (para você reconhecer)<input name="nome" value="${esc(cx.nome || '')}" placeholder="Ex.: Minha planilha, Ana" autocomplete="off"></label>
       <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
       <label>Token<input name="token" value="${esc(cx.token || '')}" type="password" autocomplete="off"></label>
-      <div class="acoes"><button class="btn-primario">Salvar e testar</button></div>
+      <div class="acoes"><button class="btn-primario">Salvar e testar</button>${api.conectado() ? '<button type="button" class="btn" data-copiar-acesso>🔗 Copiar link de acesso</button>' : ''}</div>
+      ${api.conectado() ? '<p class="dica">O link de acesso abre o app já conectado nesta planilha. Mande só para a dona da planilha.</p>' : ''}
     </form>
     <form class="card form" id="f-prefs">
       <h3>Preferências deste aparelho</h3>
@@ -1190,6 +1197,7 @@ function viewConfig(c) {
 
   ligarInstalar(c);
   ligarPerfis(c);
+  ligarAcesso(c);
   $$('[data-cor]', c).forEach((b) => {
     b.onclick = () => {
       estado.prefs.cor = b.dataset.cor;
@@ -1249,11 +1257,29 @@ async function verificarVersao() {
  * Retorna true quando vai recarregar a página.
  */
 function lerLinkConfig() {
-  const m = location.hash.match(/^#config\?(.*)$/);
-  if (!m) return false;
+  if (!/^#config\?/.test(location.hash)) return false;
+  const a = acessoDoTexto(location.hash);
+  if (!a) return false;
+  usarAcesso(a);
+  return true;
+}
+
+/** Acha url/token/nome num link de acesso (o link inteiro ou só o trecho #config?...). */
+function acessoDoTexto(texto) {
+  const m = String(texto || '').match(/#config\?([^\s]+)/);
+  if (!m) return null;
   const p = new URLSearchParams(m[1]);
-  const url = p.get('url'), token = p.get('token'), nome = p.get('nome');
-  if (!url || !token) return false;
+  const url = (p.get('url') || '').trim(), token = (p.get('token') || '').trim();
+  return url && token ? { url, token, nome: p.get('nome') || '' } : null;
+}
+
+/** Link que abre o app já conectado na planilha ativa (é a senha dela: só para a própria pessoa). */
+function linkAcesso() {
+  const cx = api.conexao();
+  return `${location.origin}${location.pathname}#config?url=${encodeURIComponent(cx.url)}&token=${encodeURIComponent(cx.token)}&nome=${encodeURIComponent(cx.nome || '')}`;
+}
+
+function usarAcesso({ url, token, nome }) {
   const { lista } = api.perfis();
   const ja = lista.find((x) => x.url === url.trim());
   const atual = api.perfilAtivo();
@@ -1268,7 +1294,26 @@ function lerLinkConfig() {
   sessionStorage.setItem('treino_link_ok', '1');
   location.replace(location.pathname + '#inicio');
   location.reload();
-  return true;
+}
+
+function ligarAcesso(c) {
+  $$('[data-copiar-acesso]', c).forEach((b) => {
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(linkAcesso()); toast('Link copiado. Mande só para a pessoa: ele dá acesso à planilha.', { tempo: 6000 }); }
+      catch { prompt('Copie o link de acesso:', linkAcesso()); }
+    };
+  });
+  const usar = (texto) => {
+    const a = acessoDoTexto(texto);
+    if (a) usarAcesso(a); else toast('Isso não parece um link de acesso do app.', { erro: true });
+  };
+  const colar = $('#colar-acesso', c);
+  if (colar) colar.onclick = async () => {
+    try { usar(await navigator.clipboard.readText()); }
+    catch { toast('Não consegui ler o que foi copiado. Cole o link no campo abaixo.', { erro: true, tempo: 6000 }); $('#link-acesso', c)?.focus(); }
+  };
+  const campo = $('#link-acesso', c);
+  if (campo) campo.oninput = () => { if (acessoDoTexto(campo.value)) usar(campo.value); };
 }
 
 function iniciar() {
