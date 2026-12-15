@@ -3,6 +3,10 @@
 const num = (v, casas = 1) => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: casas });
 const FONTE = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
+/** Cores da imagem: seguem a cor escolhida em Configurações (app.js chama usarCor). */
+let COR = { c: '#d9480f', t: '#ff8a4c', f: '#2a1206' };
+export function usarCor(cor) { if (cor) COR = { ...COR, ...cor }; }
+
 /**
  * r = { treino, dataTxt, local, duracao (texto ou ''), nSeries, volume,
  *       exercicios: [{ nome, cardio, recorde, series: [{reps, peso}] }] }
@@ -53,13 +57,13 @@ export function imagem(r) {
 
   // Fundo
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#2a1206'); g.addColorStop(0.35, '#121212'); g.addColorStop(1, '#0b0b0b');
+  g.addColorStop(0, COR.f); g.addColorStop(0.35, '#121212'); g.addColorStop(1, '#0b0b0b');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#d9480f'; ctx.fillRect(0, 0, W, 12);
+  ctx.fillStyle = COR.c; ctx.fillRect(0, 0, W, 12);
 
   // Topo
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#ff8a4c'; ctx.font = `700 30px ${FONTE}`;
+  ctx.fillStyle = COR.t; ctx.font = `700 30px ${FONTE}`;
   ctx.fillText('MEU TREINO', P, 110);
   ctx.fillStyle = '#bdbdbd'; ctx.font = `500 30px ${FONTE}`; ctx.textAlign = 'right';
   ctx.fillText(r.dataTxt, W - P, 110);
@@ -91,7 +95,7 @@ export function imagem(r) {
   // Exercícios
   let y = by + bh + 80;
   for (const { e, linhas } of blocos) {
-    ctx.fillStyle = '#d9480f'; ctx.fillRect(P, y - 32, 6, 38 + linhas.length * 42);
+    ctx.fillStyle = COR.c; ctx.fillRect(P, y - 32, 6, 38 + linhas.length * 42);
     ctx.fillStyle = '#ffffff'; ctx.font = `700 38px ${FONTE}`;
     ctx.fillText(e.nome, P + 24, y);
     if (e.recorde) {

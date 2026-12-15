@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2242';
+const VERSAO_APP = '2026-12-14-2315';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -21,7 +21,18 @@ const kg = (v) => `${N(v)} kg`;
 
 const K_PREFS = api.chave('treino_prefs'), K_SESSAO = api.chave('treino_sessao');
 const LOCAL_PADRAO = 'Smart Fit (T2)';
-const PREFS_PADRAO = { aluno: '', local: LOCAL_PADRAO, metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5 };
+const PREFS_PADRAO = { aluno: '', local: LOCAL_PADRAO, metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5, cor: 'laranja' };
+// Cor do app: c = tema claro, e = tema escuro, t = texto sobre fundo escuro, f = fundo da imagem do relatório.
+const CORES = {
+  laranja: { nome: 'Laranja', c: '#d9480f', e: '#e8590c', t: '#ff8a4c', f: '#2a1206' },
+  vermelho: { nome: 'Vermelho', c: '#c92a2a', e: '#e03131', t: '#ff8787', f: '#2a0b0b' },
+  rosa: { nome: 'Rosa', c: '#c2255c', e: '#e64980', t: '#f783ac', f: '#2a0a18' },
+  roxo: { nome: 'Roxo', c: '#7048e8', e: '#845ef7', t: '#b197fc', f: '#160f2e' },
+  azul: { nome: 'Azul', c: '#1971c2', e: '#339af0', t: '#74c0fc', f: '#0a1a2e' },
+  verde: { nome: 'Verde', c: '#2b8a3e', e: '#37b24d', t: '#69db7c', f: '#0b2412' },
+  grafite: { nome: 'Grafite', c: '#495057', e: '#868e96', t: '#ced4da', f: '#1a1c1f' },
+};
+const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
 const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
 
 const estado = {
@@ -41,6 +52,18 @@ const estado = {
 if (!estado.prefs.local) estado.prefs.local = LOCAL_PADRAO;
 
 function salvarPrefs() { localStorage.setItem(K_PREFS, JSON.stringify(estado.prefs)); }
+
+/** Aplica a cor escolhida (por planilha). O index.html lê 'treino_cor' antes do CSS para não piscar. */
+function aplicarCor() {
+  const cor = CORES[estado.prefs.cor] || CORES.laranja;
+  const atual = temaEscuro.matches ? cor.e : cor.c;
+  document.documentElement.style.setProperty('--accent', atual);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', cor.c);
+  Rel.usarCor(cor);
+  localStorage.setItem('treino_cor', JSON.stringify({ c: cor.c, e: cor.e }));
+}
+aplicarCor();
+temaEscuro.addEventListener?.('change', aplicarCor);
 function salvarSessao() {
   if (estado.sessao) localStorage.setItem(K_SESSAO, JSON.stringify(estado.sessao));
   else localStorage.removeItem(K_SESSAO);
@@ -1145,6 +1168,14 @@ function viewConfig(c) {
       <div class="acoes"><button class="btn-primario">Salvar</button></div>
     </form>
     <div class="card">
+      <h3>Cor do app</h3>
+      <div class="cores" role="radiogroup" aria-label="Cor do app">
+        ${Object.entries(CORES).map(([id, k]) => `<button type="button" class="cor${p.cor === id ? ' ativa' : ''}" data-cor="${id}" role="radio" aria-checked="${p.cor === id}" style="--c:${k.c}">
+          <span class="bolinha"></span>${k.nome}</button>`).join('')}
+      </div>
+      <p class="dica">Vale para esta planilha neste aparelho.</p>
+    </div>
+    <div class="card">
       <h3>Aviso do fim do descanso</h3>
       <p class="muted" id="aviso-status">${statusAviso()}</p>
       <button class="btn" id="testar-aviso">Testar aviso (5 s)</button>
@@ -1159,6 +1190,14 @@ function viewConfig(c) {
 
   ligarInstalar(c);
   ligarPerfis(c);
+  $$('[data-cor]', c).forEach((b) => {
+    b.onclick = () => {
+      estado.prefs.cor = b.dataset.cor;
+      salvarPrefs();
+      aplicarCor();
+      $$('[data-cor]', c).forEach((x) => { const on = x === b; x.classList.toggle('ativa', on); x.setAttribute('aria-checked', on); });
+    };
+  });
   $('#testar-aviso', c).onclick = async () => {
     if (!('Notification' in window)) return toast('Este navegador não tem notificações.', { erro: true });
     if (Notification.permission === 'default') await Notification.requestPermission();

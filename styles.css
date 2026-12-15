@@ -79,7 +79,7 @@ code { font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-
 .inferior a span { font-size: 20px; filter: grayscale(1); opacity: .7; }
 .inferior a.ativo { color: var(--accent); font-weight: 600; }
 .inferior a.ativo span { filter: none; opacity: 1; }
-.fab { justify-self: center; width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font-size: 30px; line-height: 1; margin-top: -26px; box-shadow: 0 4px 14px rgba(217,72,15,.4); cursor: pointer; }
+.fab { justify-self: center; width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); font-size: 30px; line-height: 1; margin-top: -26px; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent); cursor: pointer; }
 .atalhos-mobile { display: flex; gap: 8px; justify-content: center; padding: 4px 0 16px; }
 .atalhos-mobile a { font-size: 13px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); padding: 6px 12px; border-radius: 99px; }
 
@@ -329,3 +329,9 @@ a.btn { color: var(--ink); display: inline-block; }
 
 .badge.perfil { color: var(--ink); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge.perfil.ativo { background: var(--surface-2); }
+
+/* ---------------- cor do app ---------------- */
+.cores { display: flex; flex-wrap: wrap; gap: 8px; }
+.cor { display: inline-flex; align-items: center; gap: 8px; background: var(--surface-2); border: 2px solid transparent; border-radius: 99px; padding: 6px 12px 6px 6px; cursor: pointer; font-size: 14px; }
+.cor .bolinha { width: 24px; height: 24px; border-radius: 50%; background: var(--c); }
+.cor.ativa { border-color: var(--c); font-weight: 600; }
