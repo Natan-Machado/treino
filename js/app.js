@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2152';
+const VERSAO_APP = '2026-12-14-2205';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -427,7 +427,7 @@ function cartaoExercicio(nome, feitas, recorde) {
     const bateu = !cardio && recorde && p > recorde.carga;
     gravar('addSerie', dados, `${nome} ${r}×${p}`);
     if (bateu) toast(`🏆 Novo recorde em ${nome}: ${kg(p)}!`, { tempo: 5000 });
-    if (!cardio) iniciarDescanso(undefined, `${nome}: ${prox + 1}ª série`);
+    if (!cardio) escolherDescanso(nome, `${nome}: ${prox + 1}ª série`);
   };
   $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
   $('[data-hist]', el).onclick = () => { estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
@@ -676,6 +676,34 @@ async function abrirRelatorio(chave) {
 /* ---------------------------- descanso ---------------------------- */
 
 let tick = null;
+const TEMPOS_DESCANSO = [90, 120, 150, 180];
+const K_DESCANSO_EX = 'treino_descanso_ex';
+const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+
+/**
+ * Depois de cada série: barra com os tempos de descanso. O tempo só começa a
+ * contar quando você escolhe um. O último tempo usado em cada exercício fica
+ * destacado na próxima vez.
+ */
+function escolherDescanso(nome, proximo) {
+  pararDescanso();
+  const sug = lerJSON(K_DESCANSO_EX, {})[nome] || Number(estado.prefs.descanso) || 90;
+  const b = $('#descanso');
+  b.innerHTML = `<span class="desc-rot">Descanso</span>${TEMPOS_DESCANSO.map((t) => `<button data-t="${t}" class="${t === sug ? 'sug' : ''}">${mmss(t)}</button>`).join('')}
+    <button data-x aria-label="Sem descanso">✕</button>`;
+  $$('[data-t]', b).forEach((x) => {
+    x.onclick = () => {
+      const t = Number(x.dataset.t);
+      const m = lerJSON(K_DESCANSO_EX, {}); m[nome] = t; localStorage.setItem(K_DESCANSO_EX, JSON.stringify(m));
+      b.innerHTML = '';
+      iniciarDescanso(t, proximo);
+    };
+  });
+  $('[data-x]', b).onclick = () => pararDescanso();
+  b.hidden = false;
+  document.body.classList.add('com-descanso');
+}
+
 function iniciarDescanso(seg, proximo = '') {
   seg = seg ?? (Number(estado.prefs.descanso) || 90);
   if (seg <= 0) return;
