@@ -3,7 +3,7 @@ import * as C from './calc.js';
 import { linhas, colunas, barrasHorizontais } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2045';
+const VERSAO_APP = '2026-12-14-2126';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -232,6 +232,7 @@ function viewInicio(c) {
 
   c.innerHTML = `
     ${estado.sessao ? `<button class="aviso aviso-btn" data-ir="treinar">🏋️ Treino <b>${esc(estado.sessao.treino)}</b> em andamento. Toque para continuar.</button>` : ''}
+    ${pedidoInstalar ? '<button class="aviso aviso-btn" id="btn-instalar">📲 Toque aqui para instalar o app no celular</button>' : ''}
     <div class="card destaque-card">
       <div class="linha-entre"><div>
         <span class="muted">Próximo treino sugerido</span>
@@ -257,6 +258,7 @@ function viewInicio(c) {
     <div class="card"><div class="linha-entre"><h3>Últimos treinos</h3><button class="link" data-ir="historico">Ver todos</button></div>
       ${listaSessoes(sess.slice(0, 5))}</div>`;
 
+  ligarInstalar(c);
   $('#btn-comecar', c).onclick = () => {
     if (!estado.sessao && prox) iniciarSessao({ treino: prox });
     irPara('treinar');
@@ -878,6 +880,38 @@ function viewEditarFicha(c) {
   };
 }
 
+/* ============================== instalar ============================== */
+
+let pedidoInstalar = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalar = e; if (estado.view === 'config' || estado.view === 'inicio') render(); });
+window.addEventListener('appinstalled', () => { pedidoInstalar = null; toast('App instalado!'); render(); });
+
+function instalado() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+
+/** Card com o jeito de instalar no aparelho atual (vazio se já está instalado). */
+function cardInstalar() {
+  if (instalado()) return '';
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const dentroDeApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)/i.test(ua);
+  let corpo;
+  if (pedidoInstalar) {
+    corpo = '<p class="muted">Instale para abrir em tela cheia, pelo ícone, e funcionar sem internet.</p><button class="btn-primario largo" id="btn-instalar">📲 Instalar app</button>';
+  } else if (dentroDeApp) {
+    corpo = '<p class="muted">Você abriu o link dentro de outro app (WhatsApp, Instagram...), que não instala. Toque em <b>⋮</b> e escolha <b>Abrir no Chrome</b> (ou no Safari, no iPhone). Lá aparece a opção de instalar.</p>';
+  } else if (ios) {
+    corpo = '<p class="muted">No iPhone, abra este endereço no <b>Safari</b>, toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>';
+  } else {
+    corpo = '<p class="muted">No Chrome, toque em <b>⋮</b> e depois em <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>. Se não aparecer, navegue um pouco no app e tente de novo: o Chrome só libera a opção depois de alguns segundos de uso.</p>';
+  }
+  return `<div class="card"><h3>Instalar no celular</h3>${corpo}</div>`;
+}
+
+function ligarInstalar(c) {
+  const b = $('#btn-instalar', c);
+  if (b) b.onclick = async () => { const p = pedidoInstalar; pedidoInstalar = null; await p.prompt(); render(); };
+}
+
 /* ============================== Configurações ============================== */
 
 function viewConfig(c) {
@@ -885,6 +919,7 @@ function viewConfig(c) {
   const f = api.fila();
   c.innerHTML = `
     ${!api.conectado() ? '<div class="aviso">Para começar, cole o endereço da API e o token (estão no README do projeto).</div>' : ''}
+    ${cardInstalar()}
     <form class="card form" id="f-con">
       <h3>Conexão com a planilha</h3>
       <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
@@ -915,6 +950,7 @@ function viewConfig(c) {
     </div>
     <p class="dica">Versão ${esc(VERSAO_APP)}${estado.dados?.lidoEm ? ` · dados lidos em ${new Date(estado.dados.lidoEm).toLocaleString('pt-BR')}` : ''}</p>`;
 
+  ligarInstalar(c);
   $('#f-con', c).onsubmit = async (e) => {
     e.preventDefault();
     api.salvarConexao(e.target.url.value, e.target.token.value);
