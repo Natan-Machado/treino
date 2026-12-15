@@ -326,3 +326,6 @@ a.btn { color: var(--ink); display: inline-block; }
 .descanso .desc-rot { font-size: 13px; margin-right: 2px; }
 .descanso button.sug { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 @media (max-width: 380px) { .descanso .desc-rot { display: none; } }
+
+.badge.perfil { color: var(--ink); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.perfil.ativo { background: var(--surface-2); }

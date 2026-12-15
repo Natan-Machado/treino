@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2205';
+const VERSAO_APP = '2026-12-14-2242';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -19,7 +19,7 @@ const kg = (v) => `${N(v)} kg`;
 
 /* ============================== estado ============================== */
 
-const K_PREFS = 'treino_prefs', K_SESSAO = 'treino_sessao';
+const K_PREFS = api.chave('treino_prefs'), K_SESSAO = api.chave('treino_sessao');
 const LOCAL_PADRAO = 'Smart Fit (T2)';
 const PREFS_PADRAO = { aluno: '', local: LOCAL_PADRAO, metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5 };
 const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
@@ -49,7 +49,7 @@ function salvarSessao() {
 /* ---------- dados atuais = planilha + o que ainda está na fila ---------- */
 
 let memo = { chave: '', series: [], sess: [], rec: null };
-function chaveMemo() { return (estado.dados?.lidoEm || '') + '|' + localStorage.getItem('treino_fila'); }
+function chaveMemo() { return (estado.dados?.lidoEm || '') + '|' + api.filaCrua(); }
 
 function series() {
   const k = chaveMemo();
@@ -212,6 +212,10 @@ function render() {
   if (!api.conectado() && estado.view !== 'config') estado.view = 'config';
   $$('[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === estado.view));
   $('#titulo').textContent = estado.view === 'treinar' && estado.sessao ? estado.sessao.treino : VIEWS[estado.view].titulo;
+  const pf = $('#perfil-atual');
+  const varios = api.perfis().lista.length > 1;
+  pf.hidden = !varios;
+  if (varios) pf.textContent = api.conexao().nome;
   const c = $('#conteudo');
   const y = window.scrollY;
   c.innerHTML = '';
@@ -624,7 +628,7 @@ function editarSerie(s) {
 
 /* ---------------------------- relatório ---------------------------- */
 
-const K_DURACAO = 'treino_duracoes';
+const K_DURACAO = api.chave('treino_duracoes');
 function guardarDuracao(chave, inicio) {
   const d = lerJSON(K_DURACAO, {});
   d[chave] = Math.round((Date.now() - inicio) / 60000);
@@ -677,7 +681,7 @@ async function abrirRelatorio(chave) {
 
 let tick = null;
 const TEMPOS_DESCANSO = [90, 120, 150, 180];
-const K_DESCANSO_EX = 'treino_descanso_ex';
+const K_DESCANSO_EX = api.chave('treino_descanso_ex');
 const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 
 /**
@@ -1068,6 +1072,45 @@ function ligarInstalar(c) {
   };
 }
 
+/* ============================== perfis ============================== */
+
+function cardPerfis() {
+  const { lista, ativo } = api.perfis();
+  return `<div class="card"><div class="linha-entre"><h3>Planilhas</h3><button class="btn" id="perfil-novo">+ Adicionar</button></div>
+    <p class="muted">Cada planilha é de uma pessoa. Troque para ver ou montar o treino de outra pessoa.</p>
+    <ul class="lista">${lista.map((x) => `<li class="item">
+      <div class="avatar">${x.id === ativo ? '✓' : esc((x.nome || '?').slice(0, 2))}</div>
+      <div class="item-txt"><b>${esc(x.nome || 'Sem nome')}</b><small>${x.id === ativo ? 'em uso' : x.url ? 'conectada' : 'sem conexão'}</small></div>
+      ${x.id === ativo ? '' : `<button class="btn" data-perfil-usar="${x.id}">Usar</button>`}
+      ${lista.length > 1 ? `<button class="btn perigo" data-perfil-tirar="${x.id}" aria-label="Remover ${esc(x.nome)}">✕</button>` : ''}
+    </li>`).join('')}</ul></div>`;
+}
+
+function trocarPerfil(id, view = 'inicio') {
+  api.ativarPerfil(id);
+  // Recarrega: estado, fila e cache são lidos de novo, agora do perfil escolhido.
+  location.replace(location.pathname + '#' + view);
+  location.reload();
+}
+
+function ligarPerfis(c) {
+  $('#perfil-novo', c).onclick = () => {
+    const nome = prompt('Nome da planilha (ex.: o nome da pessoa):')?.trim();
+    if (!nome) return;
+    trocarPerfil(api.novoPerfil({ nome }), 'config');
+  };
+  $$('[data-perfil-usar]', c).forEach((b) => { b.onclick = () => trocarPerfil(b.dataset.perfilUsar); });
+  $$('[data-perfil-tirar]', c).forEach((b) => {
+    b.onclick = () => {
+      const x = api.perfis().lista.find((p) => p.id === b.dataset.perfilTirar);
+      if (!confirm(`Tirar "${x.nome}" deste aparelho? A planilha não é apagada, só a conexão (e envios pendentes dela).`)) return;
+      const eraAtivo = api.perfis().ativo === x.id;
+      api.removerPerfil(x.id);
+      if (eraAtivo) trocarPerfil(api.perfis().ativo, 'config'); else render();
+    };
+  });
+}
+
 /* ============================== Configurações ============================== */
 
 function viewConfig(c) {
@@ -1076,8 +1119,10 @@ function viewConfig(c) {
   c.innerHTML = `
     ${!api.conectado() ? '<div class="aviso">Para começar, cole o endereço da API e o token (estão no README do projeto).</div>' : ''}
     ${cardInstalar()}
+    ${cardPerfis()}
     <form class="card form" id="f-con">
-      <h3>Conexão com a planilha</h3>
+      <h3>Conexão com a planilha${api.perfis().lista.length > 1 ? ` <small class="muted">· ${esc(cx.nome)}</small>` : ''}</h3>
+      <label>Nome (para você reconhecer)<input name="nome" value="${esc(cx.nome || '')}" placeholder="Ex.: Minha planilha, Ana" autocomplete="off"></label>
       <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
       <label>Token<input name="token" value="${esc(cx.token || '')}" type="password" autocomplete="off"></label>
       <div class="acoes"><button class="btn-primario">Salvar e testar</button></div>
@@ -1113,6 +1158,7 @@ function viewConfig(c) {
     <p class="dica">Versão ${esc(VERSAO_APP)}${estado.dados?.lidoEm ? ` · dados lidos em ${new Date(estado.dados.lidoEm).toLocaleString('pt-BR')}` : ''}</p>`;
 
   ligarInstalar(c);
+  ligarPerfis(c);
   $('#testar-aviso', c).onclick = async () => {
     if (!('Notification' in window)) return toast('Este navegador não tem notificações.', { erro: true });
     if (Notification.permission === 'default') await Notification.requestPermission();
@@ -1123,7 +1169,7 @@ function viewConfig(c) {
   };
   $('#f-con', c).onsubmit = async (e) => {
     e.preventDefault();
-    api.salvarConexao(e.target.url.value, e.target.token.value);
+    api.salvarConexao(e.target.url.value, e.target.token.value, e.target.nome.value);
     setCarregando(true);
     try {
       await carregarDados();
@@ -1157,25 +1203,43 @@ async function verificarVersao() {
   } catch { /* offline */ }
 }
 
-/** Link de configuração: #config?url=...&token=... (não vai para servidor nenhum). */
+/**
+ * Link de configuração: #config?url=...&token=...&nome=... (o que vem depois do #
+ * não vai para servidor nenhum). Se a planilha já está no aparelho, só passa a
+ * usá-la; se é nova, vira um perfil novo (o perfil vazio é reaproveitado).
+ * Retorna true quando vai recarregar a página.
+ */
 function lerLinkConfig() {
   const m = location.hash.match(/^#config\?(.*)$/);
-  if (!m) return;
+  if (!m) return false;
   const p = new URLSearchParams(m[1]);
-  if (p.get('url') && p.get('token')) {
-    api.salvarConexao(p.get('url'), p.get('token'));
-    history.replaceState(null, '', '#inicio');
-    toast('Conexão configurada.');
+  const url = p.get('url'), token = p.get('token'), nome = p.get('nome');
+  if (!url || !token) return false;
+  const { lista } = api.perfis();
+  const ja = lista.find((x) => x.url === url.trim());
+  const atual = api.perfilAtivo();
+  if (ja) {
+    api.ativarPerfil(ja.id);
+    if (token !== ja.token || nome) { api.salvarConexao(url, token, nome); }
+  } else if (!atual.url) {
+    api.salvarConexao(url, token, nome || atual.nome);
+  } else {
+    api.novoPerfil({ nome: nome || 'Nova planilha', url, token });
   }
+  sessionStorage.setItem('treino_link_ok', '1');
+  location.replace(location.pathname + '#inicio');
+  location.reload();
+  return true;
 }
 
 function iniciar() {
-  lerLinkConfig();
+  if (lerLinkConfig()) return;
+  if (sessionStorage.getItem('treino_link_ok')) { sessionStorage.removeItem('treino_link_ok'); setTimeout(() => toast(`Conectado: ${api.conexao().nome}`), 300); }
   $$('[data-view]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); irPara(b.dataset.view); }; });
   $('#btn-atualizar').onclick = () => atualizarTudo();
   $('#fila-badge').onclick = () => irPara('config');
   window.addEventListener('online', () => sincronizar());
-  window.addEventListener('hashchange', () => irPara(location.hash.slice(1)));
+  window.addEventListener('hashchange', () => { if (!lerLinkConfig()) irPara(location.hash.slice(1)); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { sincronizar(); verificarVersao(); if (estado.descansoFim) desenharDescanso(); }
     wakeLock = null;

@@ -1,17 +1,67 @@
 // Conversa com o Apps Script da planilha. Toda gravação entra numa fila local
 // primeiro, então nada se perde se a internet da academia cair.
 
-const K_CFG = 'treino_conexao';
-const K_FILA = 'treino_fila';
-const K_CACHE = 'treino_cache_';
+/*
+ * Perfis: cada perfil é uma planilha (endereço da API + token). Dá para ter a
+ * sua e a de outra pessoa no mesmo aparelho e trocar entre elas.
+ * Tudo que é da planilha (fila, cache, treino em andamento, preferências) fica
+ * guardado separado por perfil. O primeiro perfil usa as chaves antigas, então
+ * quem já usava o app não perde nada.
+ */
+const K_PERFIS = 'treino_perfis';
+const K_CFG_ANTIGA = 'treino_conexao';
 
-export function conexao() {
-  try { return JSON.parse(localStorage.getItem(K_CFG)) || {}; } catch { return {}; }
+function lerPerfis() {
+  try {
+    const p = JSON.parse(localStorage.getItem(K_PERFIS));
+    if (p && Array.isArray(p.lista)) return p;
+  } catch { /* corrompido */ }
+  // Migração: conexão única antiga vira o primeiro perfil.
+  let antiga = {};
+  try { antiga = JSON.parse(localStorage.getItem(K_CFG_ANTIGA)) || {}; } catch { /* nada */ }
+  const p = { ativo: 'p0', lista: [{ id: 'p0', nome: 'Minha planilha', url: antiga.url || '', token: antiga.token || '' }] };
+  localStorage.setItem(K_PERFIS, JSON.stringify(p));
+  return p;
 }
-export function salvarConexao(url, token) {
-  localStorage.setItem(K_CFG, JSON.stringify({ url: url.trim(), token: token.trim() }));
+function gravarPerfis(p) { localStorage.setItem(K_PERFIS, JSON.stringify(p)); }
+
+export function perfis() { return lerPerfis(); }
+export function perfilAtivo() { const p = lerPerfis(); return p.lista.find((x) => x.id === p.ativo) || p.lista[0]; }
+/** Chave do localStorage separada por perfil (o perfil p0 usa a chave original). */
+export function chave(base) { const id = perfilAtivo().id; return id === 'p0' ? base : `${base}__${id}`; }
+
+export function ativarPerfil(id) { const p = lerPerfis(); if (p.lista.some((x) => x.id === id)) { p.ativo = id; gravarPerfis(p); } }
+export function novoPerfil({ nome = 'Nova planilha', url = '', token = '' } = {}) {
+  const p = lerPerfis();
+  const id = 'p' + Date.now().toString(36);
+  p.lista.push({ id, nome, url: url.trim(), token: token.trim() });
+  p.ativo = id;
+  gravarPerfis(p);
+  return id;
+}
+export function removerPerfil(id) {
+  const p = lerPerfis();
+  if (p.lista.length <= 1) return false;
+  p.lista = p.lista.filter((x) => x.id !== id);
+  if (p.ativo === id) p.ativo = p.lista[0].id;
+  gravarPerfis(p);
+  const suf = id === 'p0' ? '' : `__${id}`;
+  Object.keys(localStorage).filter((k) => k.startsWith('treino_') && (suf ? k.endsWith(suf) : false)).forEach((k) => localStorage.removeItem(k));
+  return true;
+}
+
+export function conexao() { const a = perfilAtivo(); return { url: a.url, token: a.token, nome: a.nome }; }
+export function salvarConexao(url, token, nome) {
+  const p = lerPerfis();
+  const a = p.lista.find((x) => x.id === p.ativo) || p.lista[0];
+  a.url = url.trim(); a.token = token.trim();
+  if (nome != null && nome.trim()) a.nome = nome.trim();
+  gravarPerfis(p);
 }
 export function conectado() { const c = conexao(); return !!(c.url && c.token); }
+
+const kFila = () => chave('treino_fila');
+const kCache = (c) => chave('treino_cache_' + c);
 
 export class ErroRede extends Error {}
 
@@ -42,18 +92,19 @@ export async function chamar(acao, dados = {}) {
 /* ---------------- cache local (abre o app instantâneo) ---------------- */
 
 export function lerCache(chave) {
-  try { return JSON.parse(localStorage.getItem(K_CACHE + chave)); } catch { return null; }
+  try { return JSON.parse(localStorage.getItem(kCache(chave))); } catch { return null; }
 }
 export function gravarCache(chave, valor) {
-  try { localStorage.setItem(K_CACHE + chave, JSON.stringify(valor)); } catch { /* cheio */ }
+  try { localStorage.setItem(kCache(chave), JSON.stringify(valor)); } catch { /* cheio */ }
 }
 
 /* ------------------------------ fila ------------------------------ */
 
 export function fila() {
-  try { return JSON.parse(localStorage.getItem(K_FILA)) || []; } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(kFila())) || []; } catch { return []; }
 }
-function gravarFila(f) { localStorage.setItem(K_FILA, JSON.stringify(f)); }
+function gravarFila(f) { localStorage.setItem(kFila(), JSON.stringify(f)); }
+export function filaCrua() { return localStorage.getItem(kFila()) || ''; }
 
 export function novoId() {
   return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
