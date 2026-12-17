@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-14-2350';
+const VERSAO_APP = '2026-12-16-2302';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,17 +20,17 @@ const kg = (v) => `${N(v)} kg`;
 /* ============================== estado ============================== */
 
 const K_PREFS = api.chave('treino_prefs'), K_SESSAO = api.chave('treino_sessao');
-const LOCAL_PADRAO = 'Smart Fit (T2)';
-const PREFS_PADRAO = { aluno: '', local: LOCAL_PADRAO, metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5, cor: 'laranja' };
-// Cor do app: c = tema claro, e = tema escuro, t = texto sobre fundo escuro, f = fundo da imagem do relatório.
+const PREFS_PADRAO = { aluno: '', local: '', metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5, cor: 'laranja' };
+// Cor do app. c = preenchimento dos botões (texto branco, >= 4,5:1) e texto no tema claro;
+// e = texto e ícones no tema escuro (>= 4,5:1 sobre #1c1c1e); t/f = imagem do relatório.
 const CORES = {
-  laranja: { nome: 'Laranja', c: '#d9480f', e: '#e8590c', t: '#ff8a4c', f: '#2a1206' },
-  vermelho: { nome: 'Vermelho', c: '#c92a2a', e: '#e03131', t: '#ff8787', f: '#2a0b0b' },
-  rosa: { nome: 'Rosa', c: '#c2255c', e: '#e64980', t: '#f783ac', f: '#2a0a18' },
-  roxo: { nome: 'Roxo', c: '#7048e8', e: '#845ef7', t: '#b197fc', f: '#160f2e' },
-  azul: { nome: 'Azul', c: '#1971c2', e: '#339af0', t: '#74c0fc', f: '#0a1a2e' },
-  verde: { nome: 'Verde', c: '#2b8a3e', e: '#37b24d', t: '#69db7c', f: '#0b2412' },
-  grafite: { nome: 'Grafite', c: '#495057', e: '#868e96', t: '#ced4da', f: '#1a1c1f' },
+  laranja: { nome: 'Laranja', c: '#c2410c', e: '#ff8a4c', t: '#ff8a4c', f: '#2a1206' },
+  vermelho: { nome: 'Vermelho', c: '#c92a2a', e: '#ff6b6b', t: '#ff8787', f: '#2a0b0b' },
+  rosa: { nome: 'Rosa', c: '#c2255c', e: '#f783ac', t: '#f783ac', f: '#2a0a18' },
+  roxo: { nome: 'Roxo', c: '#7048e8', e: '#a68bfb', t: '#b197fc', f: '#160f2e' },
+  azul: { nome: 'Azul', c: '#1864ab', e: '#4dabf7', t: '#74c0fc', f: '#0a1a2e' },
+  verde: { nome: 'Verde', c: '#237a36', e: '#51cf66', t: '#69db7c', f: '#0b2412' },
+  grafite: { nome: 'Grafite', c: '#495057', e: '#adb5bd', t: '#ced4da', f: '#1a1c1f' },
 };
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
 const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
@@ -49,7 +49,6 @@ const estado = {
   descansoFim: 0,
 };
 
-if (!estado.prefs.local) estado.prefs.local = LOCAL_PADRAO;
 
 function salvarPrefs() { localStorage.setItem(K_PREFS, JSON.stringify(estado.prefs)); }
 
@@ -58,7 +57,7 @@ function aplicarCor() {
   const cor = CORES[estado.prefs.cor] || CORES.laranja;
   const atual = temaEscuro.matches ? cor.e : cor.c;
   document.documentElement.style.setProperty('--accent', atual);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', cor.c);
+  document.documentElement.style.setProperty('--accent-fill', cor.c);
   Rel.usarCor(cor);
   localStorage.setItem('treino_cor', JSON.stringify({ c: cor.c, e: cor.e }));
 }
@@ -125,10 +124,20 @@ function ordemTreinos() {
   return nomes;
 }
 function fichaDe(treino) { return cadastro().fichas.find((f) => f.treino === treino)?.exercicios || []; }
-function alunoPadrao() { const c = cadastro(); return estado.prefs.aluno || c.alunos[0] || ''; }
-function localPadrao() { return estado.prefs.local || LOCAL_PADRAO; }
-/** Locais do cadastro + o padrão (mesmo que ainda não esteja no cadastro). */
-function locais() { const l = cadastro().locais; return l.includes(localPadrao()) ? l : [localPadrao(), ...l]; }
+/*
+ * Cada planilha é independente: aluno e local padrão só valem se existirem no Cadastro
+ * DESTA planilha. Sem preferência válida, usa o local do treino mais recente dela.
+ */
+function alunoPadrao() { const l = cadastro().alunos, p = estado.prefs.aluno; return (p && l.includes(p)) ? p : (l[0] || ''); }
+function localPadrao() {
+  const l = cadastro().locais, p = estado.prefs.local;
+  if (p && l.includes(p)) return p;
+  let ultimo = null;
+  for (const s of series()) if (s.local && (!ultimo || s.data > ultimo.data)) ultimo = s;
+  return ultimo?.local || l[0] || '';
+}
+/** Locais do Cadastro desta planilha. */
+function locais() { return cadastro().locais; }
 
 /* ============================== util UI ============================== */
 
@@ -233,7 +242,11 @@ function irPara(v) {
 
 function render() {
   if (!api.conectado() && estado.view !== 'config') estado.view = 'config';
-  $$('[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === estado.view));
+  $$('[data-view]').forEach((b) => {
+    const on = b.dataset.view === estado.view;
+    b.classList.toggle('ativo', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   $('#titulo').textContent = estado.view === 'treinar' && estado.sessao ? estado.sessao.treino : VIEWS[estado.view].titulo;
   const pf = $('#perfil-atual');
   const varios = api.perfis().lista.length > 1;
