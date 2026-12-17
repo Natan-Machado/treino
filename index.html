@@ -1,84 +1,14 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Meu Treino</title>
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-  <meta name="apple-mobile-web-app-title" content="Treino">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="description" content="Acompanhamento de treinos ligado à sua planilha do Google.">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/laranja-180.png">
-  <link rel="stylesheet" href="styles.css">
-  <script>
-    // Antes de desenhar: cor, ícone e tamanho do texto escolhidos (Configurações).
-    try {
-      var r = document.documentElement.style, c = JSON.parse(localStorage.getItem('treino_cor')), f = Number(localStorage.getItem('treino_fonte'));
-      if (c) {
-        r.setProperty('--accent', matchMedia('(prefers-color-scheme: dark)').matches ? c.e : c.c);
-        r.setProperty('--accent-fill', c.c);
-        if (c.id && c.id !== 'laranja') {
-          document.querySelector('link[rel="manifest"]').href = 'manifest-' + c.id + '.webmanifest';
-          document.querySelector('link[rel="apple-touch-icon"]').href = 'icons/' + c.id + '-180.png';
-        }
-      }
-      if (f) r.setProperty('--esc', f);
-    } catch (e) {}
-  </script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O app mudou de endereço</title>
+<script>location.replace('https://natan-machado.github.io/apps/treino/' + location.search + location.hash);</script>
+<style>body{font:17px/1.4 system-ui,-apple-system,sans-serif;padding:32px 16px;max-width:480px;margin:auto}</style>
 </head>
 <body>
-  <!-- Ícones (desenho próprio, traço que acompanha o peso do texto) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-inicio" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4v-6h-6v6H5A1.5 1.5 0 0 1 3.5 19z"/></symbol>
-    <symbol id="i-historico" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
-    <symbol id="i-treinar" viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></symbol>
-    <symbol id="i-progresso" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l3.5-4 3 2.5L20 7"/></symbol>
-    <symbol id="i-fichas" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9.5 2.5h5v3h-5zM9 10.5h6M9 14h6M9 17.5h3.5"/></symbol>
-    <symbol id="i-ajustes" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
-    <symbol id="i-atualizar" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/></symbol>
-  </svg>
-
-  <div id="barra-carregando" class="barra-carregando" hidden></div>
-
-  <nav class="lateral" aria-label="Menu">
-    <div class="marca"><img src="icons/icon-192.png" alt="" width="32" height="32"> Meu Treino</div>
-    <a href="#inicio" data-view="inicio"><svg class="ic"><use href="#i-inicio"/></svg>Início</a>
-    <a href="#treinar" data-view="treinar"><svg class="ic"><use href="#i-treinar"/></svg>Treinar</a>
-    <a href="#historico" data-view="historico"><svg class="ic"><use href="#i-historico"/></svg>Histórico</a>
-    <a href="#progresso" data-view="progresso"><svg class="ic"><use href="#i-progresso"/></svg>Progresso</a>
-    <a href="#fichas" data-view="fichas"><svg class="ic"><use href="#i-fichas"/></svg>Fichas</a>
-    <a href="#config" data-view="config"><svg class="ic"><use href="#i-ajustes"/></svg>Configurações</a>
-  </nav>
-
-  <div class="principal">
-    <header class="topo">
-      <h1 id="titulo">Início</h1>
-      <div class="topo-dir">
-        <button id="fila-badge" class="badge" hidden></button>
-        <button id="btn-atualizar" class="icone" aria-label="Atualizar da planilha" title="Atualizar"><svg class="ic"><use href="#i-atualizar"/></svg></button>
-        <a href="#config" data-view="config" class="icone so-mobile" aria-label="Configurações" title="Configurações"><svg class="ic"><use href="#i-ajustes"/></svg></a>
-      </div>
-    </header>
-    <main id="conteudo"></main>
-  </div>
-
-  <div id="tela-ex" class="tela-ex" hidden></div>
-  <div id="descanso" class="descanso" hidden></div>
-
-  <nav class="inferior" aria-label="Menu">
-    <a href="#inicio" data-view="inicio"><svg class="ic"><use href="#i-inicio"/></svg>Início</a>
-    <a href="#historico" data-view="historico"><svg class="ic"><use href="#i-historico"/></svg>Histórico</a>
-    <a href="#treinar" data-view="treinar"><svg class="ic"><use href="#i-treinar"/></svg>Treinar</a>
-    <a href="#progresso" data-view="progresso"><svg class="ic"><use href="#i-progresso"/></svg>Progresso</a>
-    <a href="#fichas" data-view="fichas"><svg class="ic"><use href="#i-fichas"/></svg>Fichas</a>
-  </nav>
-
-  <dialog id="dialogo" class="dialogo"></dialog>
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-
-  <script type="module" src="js/app.js"></script>
+<h1>O app mudou de endereço</h1>
+<p>Abrindo <a href="https://natan-machado.github.io/apps/treino/">https://natan-machado.github.io/apps/treino/</a>. Para o ícone na tela inicial, instale o app de novo a partir desse endereço.</p>
 </body>
 </html>
