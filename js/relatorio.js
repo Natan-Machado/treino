@@ -8,7 +8,8 @@ let COR = { c: '#d9480f', t: '#ff8a4c', f: '#2a1206' };
 export function usarCor(cor) { if (cor) COR = { ...COR, ...cor }; }
 
 /**
- * r = { treino, dataTxt, local, duracao (texto ou ''), nSeries, volume,
+ * r = { treino, dataTxt, local, duracao (texto ou ''; com cardio, só a musculação),
+ *       duracaoCardio (texto, opcional), nSeries, volume,
  *       exercicios: [{ nome, cardio, recorde, series: [{reps, peso}] }] }
  */
 export function textoSeries(ex) {
@@ -18,7 +19,7 @@ export function textoSeries(ex) {
 export function texto(r) {
   const linhas = [
     `🏋️ ${r.treino} · ${r.dataTxt}`,
-    [r.duracao && `⏱ ${r.duracao}`, `${r.nSeries} séries`, r.volume ? `${num(r.volume, 0)} kg de volume` : ''].filter(Boolean).join(' · '),
+    [r.duracao && (r.duracaoCardio ? `⏱ musculação ${r.duracao}` : `⏱ ${r.duracao}`), r.duracaoCardio && `🏃 cardio ${r.duracaoCardio}`, `${r.nSeries} séries`, r.volume ? `${num(r.volume, 0)} kg de volume` : ''].filter(Boolean).join(' · '),
     '',
     ...r.exercicios.map((e) => `• ${e.nome}: ${textoSeries(e)}${e.recorde ? ' 🏆' : ''}`),
   ];
@@ -75,10 +76,11 @@ export function imagem(r) {
   if (r.local) { ctx.fillStyle = '#9c9c9c'; ctx.font = `400 32px ${FONTE}`; ctx.fillText(`📍 ${r.local}`, P, 285); }
 
   // Estatísticas
+  // Com cardio, o tempo vem separado (musculação e cardio são treinos diferentes).
   const stats = [
-    ['Duração', r.duracao || '—'],
+    r.duracaoCardio ? ['Musculação', r.duracao] : ['Duração', r.duracao || '—'],
+    r.duracaoCardio ? ['Cardio', r.duracaoCardio] : ['Exercícios', String(r.exercicios.length)],
     ['Séries', String(r.nSeries)],
-    ['Exercícios', String(r.exercicios.length)],
     ['Volume', r.volume >= 1000 ? `${num(r.volume / 1000)} t` : `${num(r.volume, 0)} kg`],
   ];
   const bw = (LARG - 3 * 16) / 4, by = 330, bh = 140;

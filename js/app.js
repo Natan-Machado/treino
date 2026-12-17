@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-16-2328';
+const VERSAO_APP = '2026-12-16-2349';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -184,7 +184,7 @@ const topoDialogo = (t) => `<div class="folha-topo"><h2>${esc(t)}</h2><button cl
 
 function digitando() {
   const a = document.activeElement;
-  return a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) && $('#conteudo').contains(a);
+  return a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName) && ($('#conteudo').contains(a) || $('#tela-ex').contains(a));
 }
 
 /* ============================== dados ============================== */
@@ -264,6 +264,7 @@ function render() {
   c.innerHTML = '';
   VIEWS[estado.view].render(c);
   window.scrollTo({ top: y });
+  desenharTelaEx();
   atualizarBadgeFila();
   manterTelaLigada();
 }
@@ -330,17 +331,16 @@ function calendario(sess, hoje) {
   sess.forEach((s) => { if (!porDia.has(s.data)) porDia.set(s.data, []); porDia.get(s.data).push(s.treino); });
   const ini = C.somarDias(C.inicioSemana(hoje), -7 * 11);
   const hj = hojeIso();
+  // Uma grade só (7 linhas): os rótulos dos dias ficam sempre alinhados com os quadrados.
   let html = '<div class="cal" role="img" aria-label="Dias treinados nas últimas 12 semanas">';
-  html += '<div class="cal-col cal-rot">' + ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map((d) => `<span>${d}</span>`).join('') + '</div>';
+  html += ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map((d) => `<span class="cal-rot">${d}</span>`).join('');
   for (let w = 0; w < 12; w++) {
-    html += '<div class="cal-col">';
     for (let d = 0; d < 7; d++) {
       const dia = C.iso(C.somarDias(ini, w * 7 + d));
       const t = porDia.get(dia);
       const fut = dia > hj;
       html += `<span class="cal-dia${t ? ' on' : ''}${fut ? ' fut' : ''}${dia === hj ? ' hoje' : ''}" title="${ddmm(dia)}${t ? ': ' + esc(t.join(', ')) : ''}"></span>`;
     }
-    html += '</div>';
   }
   return html + '</div>';
 }
@@ -391,7 +391,6 @@ function viewTreinar(c) {
   const nomes = todos.filter((n) => !C.ehCardio(n));
   const cardiosDaFicha = [...fichaDe(s.treino), ...(s.extras || [])].filter((n) => C.ehCardio(n));
   const forca = feitas.filter((f) => !C.ehCardio(f.exercicio));
-  const rec = recordes().porEx;
   const vol = forca.reduce((a, x) => a + C.volume(x), 0);
   const exFeitos = new Set(forca.map((f) => f.exercicio)).size;
 
@@ -399,7 +398,7 @@ function viewTreinar(c) {
     <div class="card sessao-topo">
       <div class="linha-entre">
         <div><b>${dataLonga(s.data)}</b>${s.data !== hojeIso() ? ' <span class="tag">outro dia</span>' : ''}<br>
-          <small class="muted">${esc(s.local || 'Sem local')}${cadastro().alunos.length > 1 ? ' · ' + esc(s.aluno) : ''} · <span id="cronometro">${duracao(s.inicio)}</span></small></div>
+          <small class="muted">${esc(s.local || 'Sem local')}${cadastro().alunos.length > 1 ? ' · ' + esc(s.aluno) : ''}</small><br><small class="muted" id="cronometro">${textoCronometro()}</small></div>
         <button class="btn" id="btn-sessao-cfg">Editar</button>
       </div>
       <div class="sessao-nums"><span><b>${exFeitos}/${nomes.length}</b> exercícios</span><span><b>${forca.length}</b> séries</span><span><b>${N(vol, 0)}</b> kg de volume</span></div>
@@ -413,7 +412,7 @@ function viewTreinar(c) {
     <div class="acoes fim-treino"><button class="btn-primario largo" id="btn-finalizar">Finalizar treino</button></div>`;
 
   const host = $('#exercicios', c);
-  nomes.forEach((nome) => host.appendChild(cartaoExercicio(nome, feitas.filter((f) => f.exercicio === nome), rec[nome], estado.exAberto === nome)));
+  nomes.forEach((nome) => host.appendChild(cartaoExercicio(nome, feitas.filter((f) => f.exercicio === nome))));
   $('#cardio', c).appendChild(cartaoCardio(cardiosDaFicha, feitas.filter((f) => C.ehCardio(f.exercicio))));
 
   $('#btn-add-ex', c).onclick = () => escolherExercicio((nome, naFicha) => {
@@ -427,42 +426,86 @@ function viewTreinar(c) {
   $('#btn-sessao-cfg', c).onclick = editarSessao;
 }
 
-/** Abre um exercício (só um por vez) e rola até ele. */
+/** Abre a tela de um exercício (por cima do treino, como o descanso). */
 function abrirExercicio(nome) {
-  estado.exAberto = estado.exAberto === nome ? null : nome;
-  render();
-  if (estado.exAberto) {
-    const el = $$('.ex').find((x) => x.dataset.nome === nome);
-    el?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  }
+  estado.exAberto = nome;
+  estado.telaRolagem = 0;
+  desenharTelaEx();
 }
-
-function duracao(inicio) {
-  const m = Math.floor((Date.now() - inicio) / 60000);
-  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m} min`;
+function fecharExercicio() {
+  estado.exAberto = null;
+  desenharTelaEx();
+  render();
 }
 
 /*
- * Cartão de um exercício. Fechado: só o nome e quantas séries já foram.
- * Aberto: a última vez (por série), a sugestão de carga e o lançamento da próxima série.
+ * Tempo do treino separado do cardio: musculação vai do início até a última série
+ * de força (ou até agora, se ainda não teve cardio); cardio é o tempo informado.
+ * Total = musculação + cardio.
  */
-function cartaoExercicio(nome, feitas, recorde, aberto) {
-  const s = estado.sessao;
-  const ult = C.ultimaVez(series(), nome, s.data);
-  feitas.sort((a, b) => a.serie - b.serie);
+function temposSessao(s = estado.sessao, feitas = seriesDaSessao()) {
+  const cardio = Math.round(feitas.filter((f) => C.ehCardio(f.exercicio)).reduce((a, f) => a + (Number(f.peso) || 0), 0));
+  const temForca = feitas.some((f) => !C.ehCardio(f.exercicio));
+  const corrido = (Date.now() - s.inicio) / 60000;
+  let musc;
+  if (!cardio) musc = corrido;
+  else if (!temForca) musc = 0;
+  else if (s.ultimaForca) musc = (s.ultimaForca - s.inicio) / 60000;
+  else musc = corrido - cardio;
+  musc = Math.max(0, Math.floor(musc));
+  return { musc, cardio, total: musc + cardio };
+}
+function textoCronometro() {
+  const t = temposSessao();
+  return t.cardio ? `Musculação ${duracaoTexto(t.musc)} · Cardio ${duracaoTexto(t.cardio)}` : `⏱ ${duracaoTexto(t.musc)}`;
+}
+
+/** Linha da lista de exercícios: só o nome e quantas séries já foram. Toque abre a tela. */
+function cartaoExercicio(nome, feitas) {
+  const ult = C.ultimaVez(series(), nome, estado.sessao.data);
   const alvo = ult ? ult.series.length : 3;
   const concluido = feitas.length >= alvo;
   const el = document.createElement('section');
-  el.className = 'card ex' + (concluido ? ' concluido' : '') + (aberto ? ' aberto' : '');
+  el.className = 'card ex' + (concluido ? ' concluido' : '');
   el.dataset.nome = nome;
   const status = concluido ? `✓ ${feitas.length} ${feitas.length === 1 ? 'série' : 'séries'}` : feitas.length ? `${feitas.length} de ${alvo} séries` : `${alvo} séries`;
-  const cab = `<button type="button" class="ex-cab" aria-expanded="${aberto}"><span class="ex-nome">${esc(nome)}</span><span class="ex-status">${status}</span><span class="chev" aria-hidden="true">›</span></button>`;
-  if (!aberto) {
-    el.innerHTML = cab;
-    $('.ex-cab', el).onclick = () => abrirExercicio(nome);
-    return el;
-  }
+  el.innerHTML = `<button type="button" class="ex-cab"><span class="ex-nome">${esc(nome)}</span><span class="ex-status">${status}</span><span class="chev" aria-hidden="true">›</span></button>`;
+  $('.ex-cab', el).onclick = () => abrirExercicio(nome);
+  return el;
+}
 
+/** Sessões anteriores do exercício, mais recente primeiro: [{data, series}] */
+function historicoEx(nome, antesDe, max = 8) {
+  const porDia = new Map();
+  series().forEach((x) => {
+    if (x.exercicio !== nome || x.data >= antesDe) return;
+    if (!porDia.has(x.data)) porDia.set(x.data, []);
+    porDia.get(x.data).push(x);
+  });
+  return [...porDia.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, max)
+    .map(([data, ss]) => ({ data, series: ss.sort((a, b) => a.serie - b.serie) }));
+}
+
+/*
+ * Tela de um exercício: o que fazer hoje (sugestão e lançamento da série), a última
+ * vez por série e o histórico das sessões anteriores. Fica por cima do treino.
+ */
+function desenharTelaEx() {
+  const t = $('#tela-ex');
+  const s = estado.sessao;
+  const nome = estado.exAberto;
+  if (!nome || !s || estado.view !== 'treinar') {
+    if (!t.hidden) { t.hidden = true; t.innerHTML = ''; document.body.classList.remove('com-tela'); }
+    return;
+  }
+  const painelAntes = $('.tela-painel', t);
+  if (painelAntes && painelAntes.dataset.nome === nome) estado.telaRolagem = painelAntes.scrollTop;
+
+  const feitas = seriesDaSessao().filter((f) => f.exercicio === nome).sort((a, b) => a.serie - b.serie);
+  const recorde = recordes().porEx[nome];
+  const ult = C.ultimaVez(series(), nome, s.data);
+  const hist = historicoEx(nome, s.data);
+  const alvo = ult ? ult.series.length : 3;
   const sug = C.sugestao(ult, { repsAlvo: Number(estado.prefs.repsAlvo) || 12, passo: Number(estado.prefs.passo) || 2.5 });
   const prox = (feitas[feitas.length - 1]?.serie || 0) + 1;
   const pre = C.preencher(ult, prox);
@@ -470,12 +513,15 @@ function cartaoExercicio(nome, feitas, recorde, aberto) {
   const rasc = estado.rascunho[nome] || {};
   const reps = rasc.reps ?? pre.reps, peso = rasc.peso ?? pre.peso;
   const antes = ult?.series.find((x) => x.serie === prox);
+  const status = feitas.length >= alvo ? `✓ ${feitas.length} ${feitas.length === 1 ? 'série feita' : 'séries feitas'}` : `${feitas.length} de ${alvo} séries`;
 
-  el.innerHTML = `${cab}
-    <div class="ex-corpo">
-    ${ult ? `<div class="ultima-box"><div class="ultima-tit">Última vez · ${dataLonga(ult.data)}</div>
-      <div class="ultima-grade">${ult.series.map((x) => `<span${x.serie === prox ? ' class="agora"' : ''}><small>${x.serie}ª série</small>${fmtSerie(x)}</span>`).join('')}</div></div>`
-      : '<p class="ultima">Primeira vez neste exercício.</p>'}
+  t.innerHTML = `<div class="tela-painel" role="dialog" aria-modal="true" aria-labelledby="tela-tit" data-nome="${esc(nome)}">
+    <div class="tela-topo">
+      <div><h2 id="tela-tit">${esc(nome)}</h2><p class="muted">${status}${recorde?.carga ? ` · 🏆 recorde ${kg(recorde.carga)}` : ''}</p></div>
+      <button class="fechar" data-fechar-ex aria-label="Fechar">✕</button>
+    </div>
+
+    <p class="tela-secao">Hoje</p>
     ${sug ? `<p class="sugestao">↑ ${esc(sug.texto)}</p>` : ''}
     <div class="series">
       ${feitas.map((f) => `
@@ -491,10 +537,22 @@ function cartaoExercicio(nome, feitas, recorde, aberto) {
         <button class="btn-ok" aria-label="Salvar série ${prox}">✓</button>
       </form>
       ${antes ? `<p class="antes">Na última vez, ${prox}ª série: <b>${fmtSerie(antes)}</b></p>` : ''}
-      <div class="acoes"><button type="button" class="link" data-hist>${recorde?.carga ? `🏆 Recorde ${kg(recorde.carga)} · ver histórico` : 'Ver histórico'}</button></div>
-    </div></div>`;
+    </div>
 
-  const form = $('form', el);
+    <p class="tela-secao">Último treino</p>
+    ${ult ? `<div class="ultima-box"><div class="ultima-tit">${dataLonga(ult.data)} · ${ult.series.length} ${ult.series.length === 1 ? 'série' : 'séries'}</div>
+      <div class="ultima-grade">${ult.series.map((x) => `<span${x.serie === prox ? ' class="agora"' : ''}><small>${x.serie}ª série</small>${fmtSerie(x)}</span>`).join('')}</div></div>`
+      : '<p class="ultima">Primeira vez neste exercício.</p>'}
+
+    ${hist.length > 1 ? `<p class="tela-secao">Histórico</p>
+      <ul class="hist-ex">${hist.slice(1).map((h) => `<li><span class="hist-data">${ddmm(h.data)}</span>
+        <span class="hist-series">${h.series.map((x) => `${N(x.reps)}×${N(x.peso)}`).join(' · ')} <small>kg</small></span></li>`).join('')}</ul>` : ''}
+
+    <button type="button" class="btn largo" data-prog>Ver gráfico de evolução</button>
+  </div>`;
+
+  const painel = $('.tela-painel', t);
+  const form = $('form', t);
   form.oninput = () => { estado.rascunho[nome] = { reps: form.reps.value, peso: form.peso.value }; };
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -504,16 +562,26 @@ function cartaoExercicio(nome, feitas, recorde, aberto) {
     $('.btn-ok', form).disabled = true;
     const dados = { id: api.novoId(), data: s.data, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: nome, serie: prox, reps: r, peso: p || 0 };
     delete estado.rascunho[nome];
+    s.ultimaForca = Date.now();
+    salvarSessao();
     const bateu = recorde && p > recorde.carga;
     gravar('addSerie', dados, `${nome} ${r}×${p}`);
     if (bateu) toast(`🏆 Novo recorde em ${nome}: ${kg(p)}!`, { tempo: 5000 });
     escolherDescanso(nome, prox + 1 > alvo ? '' : `${nome}: ${prox + 1}ª série`);
   };
-  $('.ex-cab', el).onclick = () => abrirExercicio(nome);
-  $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
-  $('[data-hist]', el).onclick = () => { estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
-  return el;
+  $$('.serie.feita', t).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
+  $('[data-fechar-ex]', t).onclick = fecharExercicio;
+  $('[data-prog]', t).onclick = () => { estado.exAberto = null; estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
+  t.onclick = (e) => { if (e.target === t) fecharExercicio(); };
+  const novo = t.hidden;
+  t.hidden = false;
+  document.body.classList.add('com-tela');
+  painel.scrollTop = estado.telaRolagem || 0;
+  if (novo) $('.fechar', t).focus({ preventScroll: true });
 }
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && estado.exAberto && !$('#tela-ex').hidden && !$('#dialogo').open && $('#descanso').hidden) fecharExercicio();
+});
 
 /**
  * Evita série duplicada por toque duplo: a mesma carga e reps no mesmo exercício
@@ -678,13 +746,18 @@ function editarSessao() {
 function finalizarSessao() {
   const s = estado.sessao;
   const feitas = seriesDaSessao();
-  const vol = feitas.reduce((a, x) => a + C.volume(x), 0);
+  const forca = feitas.filter((f) => !C.ehCardio(f.exercicio));
+  const vol = forca.reduce((a, x) => a + C.volume(x), 0);
+  const tempos = temposSessao(s, feitas);
   const novos = recordes().eventos.filter((e) => e.data === s.data && feitas.some((f) => f.exercicio === e.exercicio) && e.tipo === 'carga');
   abrirDialogo(`${topoDialogo('Finalizar treino?')}
     <div class="tiles">
-      <div class="tile"><span>Duração</span><b>${duracao(s.inicio)}</b></div>
-      <div class="tile"><span>Séries</span><b>${feitas.length}</b></div>
-      <div class="tile"><span>Exercícios</span><b>${new Set(feitas.map((f) => f.exercicio)).size}</b></div>
+      ${tempos.cardio ? `<div class="tile"><span>Tempo total</span><b>${duracaoTexto(tempos.total)}</b></div>
+      <div class="tile"><span>Musculação</span><b>${duracaoTexto(tempos.musc)}</b><small class="muted">sem o cardio</small></div>
+      <div class="tile"><span>Cardio</span><b>${duracaoTexto(tempos.cardio)}</b></div>`
+      : `<div class="tile"><span>Duração</span><b>${duracaoTexto(tempos.musc)}</b></div>`}
+      <div class="tile"><span>Séries</span><b>${forca.length}</b></div>
+      <div class="tile"><span>Exercícios</span><b>${new Set(forca.map((f) => f.exercicio)).size}</b></div>
       <div class="tile"><span>Volume</span><b>${N(vol, 0)} kg</b></div>
     </div>
     ${novos.length ? `<h3>🏆 Recordes de hoje</h3><ul class="lista">${novos.map((r) => `<li class="item"><div class="item-txt"><b>${esc(r.exercicio)}</b><small>${kg(r.antes)} → ${kg(r.valor)}</small></div></li>`).join('')}</ul>` : ''}
@@ -692,8 +765,8 @@ function finalizarSessao() {
     ${feitas.length ? '<p class="dica">Ao finalizar, o relatório para o GymRats aparece para baixar ou compartilhar.</p>' : ''}
     <div class="acoes folha-acoes"><button class="btn" data-fechar>Voltar ao treino</button><button class="btn-primario" id="ok">Finalizar treino</button></div>`, (d) => {
     const encerrar = () => {
-      if (feitas.length) guardarDuracao(`${s.data}|${s.treino}|${s.aluno || ''}`, s.inicio);
-      estado.sessao = null; estado.rascunho = {}; salvarSessao(); pararDescanso();
+      if (feitas.length) guardarDuracao(`${s.data}|${s.treino}|${s.aluno || ''}`, tempos);
+      estado.sessao = null; estado.rascunho = {}; estado.exAberto = null; salvarSessao(); pararDescanso();
     };
     $('#ok', d).onclick = () => {
       const chave = `${s.data}|${s.treino}|${s.aluno || ''}`;
@@ -775,12 +848,20 @@ function editarSerie(s) {
 /* ---------------------------- relatório ---------------------------- */
 
 const K_DURACAO = api.chave('treino_duracoes');
-function guardarDuracao(chave, inicio) {
+/** Guarda {total, musc, cardio} em minutos (versões antigas guardavam só um número). */
+function guardarDuracao(chave, tempos) {
   const d = lerJSON(K_DURACAO, {});
-  d[chave] = Math.round((Date.now() - inicio) / 60000);
+  d[chave] = tempos;
   const ks = Object.keys(d);
   if (ks.length > 200) ks.slice(0, ks.length - 200).forEach((k) => delete d[k]);
   localStorage.setItem(K_DURACAO, JSON.stringify(d));
+}
+function duracoesRelatorio(t) {
+  if (t == null) return { duracao: '' };
+  if (typeof t === 'number') return { duracao: duracaoTexto(t) };
+  return t.cardio
+    ? { duracao: duracaoTexto(t.musc), duracaoCardio: duracaoTexto(t.cardio), duracaoTotal: duracaoTexto(t.total) }
+    : { duracao: duracaoTexto(t.musc) };
 }
 function duracaoTexto(min) {
   if (min == null) return '';
@@ -794,7 +875,7 @@ async function abrirRelatorio(chave, titulo = 'Relatório do treino') {
   const prs = new Set(recordes().eventos.filter((e) => e.data === s.data && e.tipo === 'carga').map((e) => e.exercicio));
   const r = {
     treino: s.treino, dataTxt: dataLonga(s.data), local: s.local,
-    duracao: duracaoTexto(lerJSON(K_DURACAO, {})[chave]),
+    ...duracoesRelatorio(lerJSON(K_DURACAO, {})[chave]),
     nSeries: s.nSeries, volume: s.volume,
     exercicios: s.exercicios.map((e) => ({ nome: e.nome, cardio: C.ehCardio(e.nome), recorde: prs.has(e.nome), series: e.series })),
   };
@@ -938,7 +1019,7 @@ function desenharDescanso() {
   const prog = $('.prog', b);
   if (prog) prog.style.strokeDashoffset = String(100 - Math.min(100, (resta / (estado.descansoTotal || resta)) * 100));
   const cron = $('#cronometro');
-  if (cron && estado.sessao) cron.textContent = duracao(estado.sessao.inicio);
+  if (cron && estado.sessao) cron.textContent = textoCronometro();
 }
 function avisarFimDescanso() {
   navigator.vibrate?.([250, 120, 250]);
@@ -1056,7 +1137,7 @@ function progressoGeral(c) {
       <div class="card"><h3>Exercícios mais feitos</h3><p class="muted">Séries nos últimos 90 dias · toque para ver</p><div id="g-ex"></div></div>
     </div>`;
   const rot = sems.map((s) => ddmm(s.inicio));
-  colunas($('#g-dias', c), { rotulos: rot, valores: sems.map((s) => s.dias), destaque: sems.length - 1, formato: (v) => `${v} ${v === 1 ? 'dia' : 'dias'}` });
+  colunas($('#g-dias', c), { rotulos: rot, valores: sems.map((s) => s.dias), destaque: sems.length - 1, formato: (v) => `${v} ${v === 1 ? 'dia' : 'dias'}`, escala: { topo: 7, passo: 1 } });
   colunas($('#g-vol', c), { rotulos: rot, valores: vols.map((v) => v.volume), destaque: vols.length - 1, unidade: 'kg' });
   barrasHorizontais($('#g-tipo', c), { itens: [...porTreino].map(([rotulo, valor]) => ({ rotulo: esc(rotulo), valor })), formato: (v) => `${v} treinos`, vazio: 'Nenhum treino nos últimos 90 dias.' });
   barrasHorizontais($('#g-ex', c), {
@@ -1522,7 +1603,7 @@ function iniciar() {
     wakeLock = null;
     manterTelaLigada();
   });
-  setInterval(() => { const cr = $('#cronometro'); if (cr && estado.sessao) cr.textContent = duracao(estado.sessao.inicio); }, 30000);
+  setInterval(() => { const cr = $('#cronometro'); if (cr && estado.sessao) cr.textContent = textoCronometro(); }, 30000);
   estado.view = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'inicio';
   render();
   atualizarTudo();

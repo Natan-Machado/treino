@@ -322,14 +322,15 @@ tr.soma td { font-weight: 700; border-bottom: 0; }
 @media (min-width: 700px) { .grade-fichas { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } }
 
 /* calendário de 12 semanas */
-.cal { display: flex; gap: 4px; justify-content: space-between; }
-.cal-col { display: flex; flex-direction: column; gap: 4px; flex: 1; max-width: 28px; }
-.cal-dia { aspect-ratio: 1; border-radius: 6px; background: var(--surface-2); }
+.cal {
+  display: grid; grid-template-rows: repeat(7, auto); grid-auto-flow: column; gap: 4px;
+  grid-template-columns: calc(14px * var(--esc)) repeat(12, minmax(0, 24px)); justify-content: space-between; align-items: center;
+}
+.cal-dia { aspect-ratio: 1; border-radius: 5px; background: var(--surface-2); }
 .cal-dia.on { background: var(--accent); }
 .cal-dia.fut { background: none; border: 1px dashed var(--line); }
 .cal-dia.hoje { outline: 2px solid var(--ink); outline-offset: 1px; }
-.cal-rot { max-width: 14px; }
-.cal-rot span { font-size: calc(11px * var(--esc)); color: var(--ink-2); aspect-ratio: 1; display: grid; place-items: center; }
+.cal-rot { font-size: calc(11px * var(--esc)); line-height: 1; color: var(--ink-2); text-align: center; }
 
 /* treino em andamento */
 .sessao-topo .btn { flex: none; }
@@ -408,11 +409,37 @@ a.btn { display: inline-flex; }
 .ex-status { font-size: calc(15px * var(--esc)); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ex.concluido .ex-status { color: var(--pos); font-weight: 600; }
 .chev { color: var(--axis); font-size: calc(22px * var(--esc)); line-height: 1; transition: transform .2s var(--ease); }
-.ex.aberto .chev { transform: rotate(90deg); }
-.ex.aberto .ex-cab { padding-bottom: 6px; }
 .ex.concluido h3::after { content: none; }
-.ex-corpo { padding: 0 16px 14px; }
-.ex-corpo .acoes { margin-top: 4px; }
+
+/* tela de um exercício (por cima do treino) */
+.tela-ex {
+  position: fixed; inset: 0; z-index: 25; display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(0, 0, 0, .35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: aparecer .2s var(--ease);
+}
+.tela-painel {
+  width: min(100%, 600px); height: calc(100% - 12px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--page); color: var(--ink); border-radius: 26px 26px 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, .25);
+  padding: 18px 16px calc(96px + env(safe-area-inset-bottom)); animation: subir .3s var(--ease);
+}
+@media (min-width: 640px) { .tela-ex { align-items: center; padding: 24px; } .tela-painel { height: auto; max-height: calc(100% - 48px); border-radius: 26px; padding-bottom: 24px; } }
+.tela-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
+.tela-topo h2 { margin: 0; font-size: calc(28px * var(--esc)); line-height: calc(34px * var(--esc)); font-weight: 700; letter-spacing: -0.01em; }
+.tela-topo p { margin: 2px 0 0; font-size: calc(15px * var(--esc)); }
+.tela-secao { font-size: calc(13px * var(--esc)); color: var(--ink-2); text-transform: uppercase; letter-spacing: .02em; margin: 22px 4px 8px; }
+.tela-painel .serie { background: var(--surface); }
+.tela-painel .serie.nova { background: var(--surface); }
+.tela-painel .serie-n { background: var(--surface-2); }
+.tela-painel .ultima-box { background: var(--surface); margin: 0; }
+.tela-painel .ultima-grade span { background: var(--surface-2); }
+.tela-painel > .btn.largo { margin-top: 22px; }
+.hist-ex { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 16px; }
+.hist-ex li { display: flex; gap: 12px; align-items: baseline; padding: 12px 14px; font-variant-numeric: tabular-nums; }
+.hist-ex li + li { border-top: 0.5px solid var(--line); }
+.hist-data { color: var(--ink-2); font-size: calc(15px * var(--esc)); min-width: 48px; }
+.hist-series { font-size: calc(15px * var(--esc)); font-weight: 600; }
+.hist-series small { color: var(--ink-2); font-weight: 400; }
+body.com-tela { overflow: hidden; }
+body.com-tela .descanso.mini { bottom: calc(16px + env(safe-area-inset-bottom)); }
 
 /* cardio */
 .card.cardio .chips { margin-top: 4px; }

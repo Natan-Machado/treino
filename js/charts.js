@@ -114,16 +114,19 @@ export function linhas(host, { rotulos, series, unidade = '', altura = 220, zero
   alvo.addEventListener('pointerleave', () => { tt.esconder(); guia.setAttribute('visibility', 'hidden'); marcas.forEach((c) => c.setAttribute('visibility', 'hidden')); });
 }
 
-/** Colunas de uma série. destaque: índice da coluna atual (fica mais forte). */
-export function colunas(host, { rotulos, valores, cor = 'var(--s1)', unidade = '', altura = 200, destaque = -1, formato }) {
+/**
+ * Colunas de uma série. destaque: índice da coluna atual (fica mais forte).
+ * escala: {topo, passo} fixos (ex.: dias da semana, 0 a 7 de 1 em 1); sem ela, automática.
+ */
+export function colunas(host, { rotulos, valores, cor = 'var(--s1)', unidade = '', altura = 200, destaque = -1, formato, escala }) {
   host.innerHTML = '';
   host.classList.add('grafico');
   const W = Math.max(host.clientWidth || 320, 280), H = altura;
   const m = { t: 10, r: 8, b: 24, l: 40 };
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', height: H, role: 'img' }, host);
   const max = Math.max(1, ...valores);
-  const passo = passoBonito(max);
-  const topo = Math.ceil(max / passo) * passo;
+  const passo = escala?.passo || passoBonito(max);
+  const topo = escala?.topo || Math.ceil(max / passo) * passo;
   const y = (v) => m.t + (H - m.t - m.b) * (1 - v / topo);
   for (let v = 0; v <= topo + 1e-6; v += passo) {
     el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: v === 0 ? 'eixo' : 'grade' }, svg);
