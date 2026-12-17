@@ -4,7 +4,7 @@ import { linhas, colunas, barrasHorizontais } from './charts.js';
 import * as Rel from './relatorio.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-16-2302';
+const VERSAO_APP = '2026-12-16-2328';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,7 +20,7 @@ const kg = (v) => `${N(v)} kg`;
 /* ============================== estado ============================== */
 
 const K_PREFS = api.chave('treino_prefs'), K_SESSAO = api.chave('treino_sessao');
-const PREFS_PADRAO = { aluno: '', local: '', metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5, cor: 'laranja' };
+const PREFS_PADRAO = { aluno: '', local: '', metaSemanal: 4, descanso: 90, repsAlvo: 12, passo: 2.5, cor: 'laranja', fonte: 'm' };
 // Cor do app. c = preenchimento dos botões (texto branco, >= 4,5:1) e texto no tema claro;
 // e = texto e ícones no tema escuro (>= 4,5:1 sobre #1c1c1e); t/f = imagem do relatório.
 const CORES = {
@@ -33,6 +33,8 @@ const CORES = {
   grafite: { nome: 'Grafite', c: '#495057', e: '#adb5bd', t: '#ced4da', f: '#1a1c1f' },
 };
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
+// Tamanho do texto: multiplica todas as fontes do app (variável CSS --esc).
+const FONTES = { p: { nome: 'Pequeno', e: 0.9 }, m: { nome: 'Padrão', e: 1 }, g: { nome: 'Grande', e: 1.15 }, gg: { nome: 'Maior', e: 1.3 } };
 const lerJSON = (k, pad) => { try { return JSON.parse(localStorage.getItem(k)) ?? pad; } catch { return pad; } };
 
 const estado = {
@@ -59,8 +61,18 @@ function aplicarCor() {
   document.documentElement.style.setProperty('--accent', atual);
   document.documentElement.style.setProperty('--accent-fill', cor.c);
   Rel.usarCor(cor);
-  localStorage.setItem('treino_cor', JSON.stringify({ c: cor.c, e: cor.e }));
+  // Ícone do app na cor escolhida (vale para a próxima instalação / atualização do ícone).
+  const id = CORES[estado.prefs.cor] ? estado.prefs.cor : 'laranja';
+  document.querySelector('link[rel="manifest"]')?.setAttribute('href', id === 'laranja' ? 'manifest.webmanifest' : `manifest-${id}.webmanifest`);
+  document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', `icons/${id}-180.png`);
+  localStorage.setItem('treino_cor', JSON.stringify({ c: cor.c, e: cor.e, id }));
 }
+function aplicarFonte() {
+  const e = (FONTES[estado.prefs.fonte] || FONTES.m).e;
+  document.documentElement.style.setProperty('--esc', e);
+  localStorage.setItem('treino_fonte', String(e));
+}
+aplicarFonte();
 aplicarCor();
 temaEscuro.addEventListener?.('change', aplicarCor);
 function salvarSessao() {
@@ -126,15 +138,14 @@ function ordemTreinos() {
 function fichaDe(treino) { return cadastro().fichas.find((f) => f.treino === treino)?.exercicios || []; }
 /*
  * Cada planilha é independente: aluno e local padrão só valem se existirem no Cadastro
- * DESTA planilha. Sem preferência válida, usa o local do treino mais recente dela.
+ * DESTA planilha. Sem preferência válida, usa o local cadastrado por último. O local
+ * escolhido ao começar um treino vira o padrão.
  */
 function alunoPadrao() { const l = cadastro().alunos, p = estado.prefs.aluno; return (p && l.includes(p)) ? p : (l[0] || ''); }
 function localPadrao() {
   const l = cadastro().locais, p = estado.prefs.local;
   if (p && l.includes(p)) return p;
-  let ultimo = null;
-  for (const s of series()) if (s.local && (!ultimo || s.data > ultimo.data)) ultimo = s;
-  return ultimo?.local || l[0] || '';
+  return l[l.length - 1] || ''; // o último do Cadastro é o local cadastrado mais recentemente
 }
 /** Locais do Cadastro desta planilha. */
 function locais() { return cadastro().locais; }
@@ -248,10 +259,6 @@ function render() {
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   $('#titulo').textContent = estado.view === 'treinar' && estado.sessao ? estado.sessao.treino : VIEWS[estado.view].titulo;
-  const pf = $('#perfil-atual');
-  const varios = api.perfis().lista.length > 1;
-  pf.hidden = !varios;
-  if (varios) pf.textContent = api.conexao().nome;
   const c = $('#conteudo');
   const y = window.scrollY;
   c.innerHTML = '';
@@ -379,11 +386,14 @@ function viewTreinar(c) {
   if (!estado.sessao) return viewEscolherTreino(c);
   const s = estado.sessao;
   const feitas = seriesDaSessao();
-  const nomes = [...fichaDe(s.treino)];
-  for (const x of [...(s.extras || []), ...feitas.map((f) => f.exercicio)]) if (!nomes.includes(x)) nomes.push(x);
+  const todos = [...fichaDe(s.treino)];
+  for (const x of [...(s.extras || []), ...feitas.map((f) => f.exercicio)]) if (!todos.includes(x)) todos.push(x);
+  const nomes = todos.filter((n) => !C.ehCardio(n));
+  const cardiosDaFicha = [...fichaDe(s.treino), ...(s.extras || [])].filter((n) => C.ehCardio(n));
+  const forca = feitas.filter((f) => !C.ehCardio(f.exercicio));
   const rec = recordes().porEx;
-  const vol = feitas.reduce((a, x) => a + C.volume(x), 0);
-  const exFeitos = new Set(feitas.map((f) => f.exercicio)).size;
+  const vol = forca.reduce((a, x) => a + C.volume(x), 0);
+  const exFeitos = new Set(forca.map((f) => f.exercicio)).size;
 
   c.innerHTML = `
     <div class="card sessao-topo">
@@ -392,19 +402,24 @@ function viewTreinar(c) {
           <small class="muted">${esc(s.local || 'Sem local')}${cadastro().alunos.length > 1 ? ' · ' + esc(s.aluno) : ''} · <span id="cronometro">${duracao(s.inicio)}</span></small></div>
         <button class="btn" id="btn-sessao-cfg">Editar</button>
       </div>
-      <div class="sessao-nums"><span><b>${exFeitos}/${nomes.length}</b> exercícios</span><span><b>${feitas.length}</b> séries</span><span><b>${N(vol, 0)}</b> kg de volume</span></div>
+      <div class="sessao-nums"><span><b>${exFeitos}/${nomes.length}</b> exercícios</span><span><b>${forca.length}</b> séries</span><span><b>${N(vol, 0)}</b> kg de volume</span></div>
       ${medidor(exFeitos, nomes.length)}
     </div>
-    <div id="exercicios"></div>
+    <p class="secao">Exercícios</p>
+    <div id="exercicios" class="lista-ex"></div>
     <button class="btn largo" id="btn-add-ex">+ Adicionar exercício</button>
+    <p class="secao">Cardio</p>
+    <div id="cardio"></div>
     <div class="acoes fim-treino"><button class="btn-primario largo" id="btn-finalizar">Finalizar treino</button></div>`;
 
   const host = $('#exercicios', c);
-  nomes.forEach((nome) => host.appendChild(cartaoExercicio(nome, feitas.filter((f) => f.exercicio === nome), rec[nome])));
+  nomes.forEach((nome) => host.appendChild(cartaoExercicio(nome, feitas.filter((f) => f.exercicio === nome), rec[nome], estado.exAberto === nome)));
+  $('#cardio', c).appendChild(cartaoCardio(cardiosDaFicha, feitas.filter((f) => C.ehCardio(f.exercicio))));
 
   $('#btn-add-ex', c).onclick = () => escolherExercicio((nome, naFicha) => {
     s.extras = [...(s.extras || []), nome];
     salvarSessao();
+    if (C.ehCardio(nome)) estado.cardioSel = nome; else estado.exAberto = nome;
     if (naFicha) gravar('salvarFicha', { treino: s.treino, exercicios: [...fichaDe(s.treino), nome] }, `Ficha ${s.treino}`);
     else render();
   });
@@ -412,77 +427,174 @@ function viewTreinar(c) {
   $('#btn-sessao-cfg', c).onclick = editarSessao;
 }
 
+/** Abre um exercício (só um por vez) e rola até ele. */
+function abrirExercicio(nome) {
+  estado.exAberto = estado.exAberto === nome ? null : nome;
+  render();
+  if (estado.exAberto) {
+    const el = $$('.ex').find((x) => x.dataset.nome === nome);
+    el?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }
+}
+
 function duracao(inicio) {
   const m = Math.floor((Date.now() - inicio) / 60000);
   return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m} min`;
 }
 
-function cartaoExercicio(nome, feitas, recorde) {
+/*
+ * Cartão de um exercício. Fechado: só o nome e quantas séries já foram.
+ * Aberto: a última vez (por série), a sugestão de carga e o lançamento da próxima série.
+ */
+function cartaoExercicio(nome, feitas, recorde, aberto) {
   const s = estado.sessao;
-  const cardio = C.ehCardio(nome);
   const ult = C.ultimaVez(series(), nome, s.data);
-  const sug = cardio ? null : C.sugestao(ult, { repsAlvo: Number(estado.prefs.repsAlvo) || 12, passo: Number(estado.prefs.passo) || 2.5 });
   feitas.sort((a, b) => a.serie - b.serie);
+  const alvo = ult ? ult.series.length : 3;
+  const concluido = feitas.length >= alvo;
+  const el = document.createElement('section');
+  el.className = 'card ex' + (concluido ? ' concluido' : '') + (aberto ? ' aberto' : '');
+  el.dataset.nome = nome;
+  const status = concluido ? `✓ ${feitas.length} ${feitas.length === 1 ? 'série' : 'séries'}` : feitas.length ? `${feitas.length} de ${alvo} séries` : `${alvo} séries`;
+  const cab = `<button type="button" class="ex-cab" aria-expanded="${aberto}"><span class="ex-nome">${esc(nome)}</span><span class="ex-status">${status}</span><span class="chev" aria-hidden="true">›</span></button>`;
+  if (!aberto) {
+    el.innerHTML = cab;
+    $('.ex-cab', el).onclick = () => abrirExercicio(nome);
+    return el;
+  }
+
+  const sug = C.sugestao(ult, { repsAlvo: Number(estado.prefs.repsAlvo) || 12, passo: Number(estado.prefs.passo) || 2.5 });
   const prox = (feitas[feitas.length - 1]?.serie || 0) + 1;
   const pre = C.preencher(ult, prox);
   if (!ult && feitas.length) Object.assign(pre, { reps: feitas[feitas.length - 1].reps, peso: feitas[feitas.length - 1].peso });
   const rasc = estado.rascunho[nome] || {};
   const reps = rasc.reps ?? pre.reps, peso = rasc.peso ?? pre.peso;
-  const concluido = ult ? feitas.length >= ult.series.length : feitas.length >= 3;
   const antes = ult?.series.find((x) => x.serie === prox);
 
-  const el = document.createElement('section');
-  el.className = 'card ex' + (concluido ? ' concluido' : '');
-  el.innerHTML = `
-    <div class="linha-entre ex-topo"><h3>${esc(nome)}</h3>
-      <button class="link" data-hist>${recorde?.carga ? `🏆 ${kg(recorde.carga)}` : 'Histórico'}</button></div>
+  el.innerHTML = `${cab}
+    <div class="ex-corpo">
     ${ult ? `<div class="ultima-box"><div class="ultima-tit">Última vez · ${dataLonga(ult.data)}</div>
-      <div class="ultima-grade">${ult.series.map((x) => `<span${x.serie === prox ? ' class="agora"' : ''}><small>${x.serie}ª série</small>${fmtSerie(x, cardio)}</span>`).join('')}</div></div>`
+      <div class="ultima-grade">${ult.series.map((x) => `<span${x.serie === prox ? ' class="agora"' : ''}><small>${x.serie}ª série</small>${fmtSerie(x)}</span>`).join('')}</div></div>`
       : '<p class="ultima">Primeira vez neste exercício.</p>'}
     ${sug ? `<p class="sugestao">↑ ${esc(sug.texto)}</p>` : ''}
     <div class="series">
       ${feitas.map((f) => `
         <button class="serie feita${f.pendente ? ' pendente' : ''}${f.erro ? ' com-erro' : ''}" data-id="${esc(f.id)}">
           <span class="serie-n">${f.serie}</span>
-          <span>${fmtSerie(f, cardio)} ${comparar(f, ult?.series.find((x) => x.serie === f.serie), cardio)}</span>
+          <span>${fmtSerie(f)} ${comparar(f, ult?.series.find((x) => x.serie === f.serie))}</span>
           <span class="serie-ok">${f.erro ? '⚠️' : f.pendente ? '⏳' : '✓'}</span>
         </button>`).join('')}
       <form class="serie nova">
         <span class="serie-n">${prox}</span>
-        ${cardio ? '<input type="hidden" name="reps" value="1">' : `<label><input name="reps" type="number" inputmode="numeric" min="0" step="1" value="${esc(reps)}" placeholder="reps" aria-label="Repetições"><small>reps</small></label>`}
-        <label><input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${esc(peso)}" placeholder="${cardio ? 'min' : 'kg'}" aria-label="${cardio ? 'Minutos' : 'Peso em kg'}"><small>${cardio ? 'min' : 'kg'}</small></label>
+        <label><input name="reps" type="number" inputmode="numeric" min="0" step="1" value="${esc(reps)}" placeholder="reps" aria-label="Repetições"><small>reps</small></label>
+        <label><input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${esc(peso)}" placeholder="kg" aria-label="Peso em kg"><small>kg</small></label>
         <button class="btn-ok" aria-label="Salvar série ${prox}">✓</button>
       </form>
-      ${antes ? `<p class="antes">Na última vez, ${prox}ª série: <b>${fmtSerie(antes, cardio)}</b></p>` : ''}
-    </div>`;
+      ${antes ? `<p class="antes">Na última vez, ${prox}ª série: <b>${fmtSerie(antes)}</b></p>` : ''}
+      <div class="acoes"><button type="button" class="link" data-hist>${recorde?.carga ? `🏆 Recorde ${kg(recorde.carga)} · ver histórico` : 'Ver histórico'}</button></div>
+    </div></div>`;
 
   const form = $('form', el);
   form.oninput = () => { estado.rascunho[nome] = { reps: form.reps.value, peso: form.peso.value }; };
   form.onsubmit = (e) => {
     e.preventDefault();
     const r = Number(form.reps.value), p = Number(String(form.peso.value).replace(',', '.'));
-    if (!cardio && !(r > 0)) { form.reps.focus(); return toast('Informe as repetições.', { erro: true }); }
+    if (!(r > 0)) { form.reps.focus(); return toast('Informe as repetições.', { erro: true }); }
+    if (duploToque(nome, r, p)) return;
+    $('.btn-ok', form).disabled = true;
     const dados = { id: api.novoId(), data: s.data, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: nome, serie: prox, reps: r, peso: p || 0 };
     delete estado.rascunho[nome];
-    const bateu = !cardio && recorde && p > recorde.carga;
+    const bateu = recorde && p > recorde.carga;
     gravar('addSerie', dados, `${nome} ${r}×${p}`);
     if (bateu) toast(`🏆 Novo recorde em ${nome}: ${kg(p)}!`, { tempo: 5000 });
-    if (!cardio) escolherDescanso(nome, `${nome}: ${prox + 1}ª série`);
+    escolherDescanso(nome, prox + 1 > alvo ? '' : `${nome}: ${prox + 1}ª série`);
   };
+  $('.ex-cab', el).onclick = () => abrirExercicio(nome);
   $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
   $('[data-hist]', el).onclick = () => { estado.progAba = 'exercicio'; estado.progEx = nome; irPara('progresso'); };
   return el;
 }
 
-const fmtSerie = (x, cardio) => (cardio ? `${N(x.peso)} min` : `${N(x.reps)} reps × ${kg(x.peso)}`);
+/**
+ * Evita série duplicada por toque duplo: a mesma carga e reps no mesmo exercício
+ * em menos de 3 s é ignorada (a API também recusa a mesma série com outro ID).
+ */
+let ultimoEnvio = { chave: '', t: 0 };
+function duploToque(nome, a, b) {
+  const chave = `${nome}|${a}|${b}`, agora = Date.now();
+  const repetido = ultimoEnvio.chave === chave && agora - ultimoEnvio.t < 3000;
+  ultimoEnvio = { chave, t: agora };
+  return repetido;
+}
+
+/* ---------------------------- cardio ---------------------------- */
+
+const CARDIO_PADRAO = ['Esteira', 'Bicicleta (spinning)', 'Bicicleta ergométrica'];
+const fmtCardio = (x) => {
+  const v = C.kmh(x.reps, x.peso);
+  return `${N(x.peso)} min${x.reps > 0 ? ` · ${N(x.reps, 2)} km` : ''}${v ? ` · ${N(v)} km/h` : ''}`;
+};
+
+/** Cartão de cardio no fim do treino: qual aparelho, minutos e distância. */
+function cartaoCardio(daFicha, feitas) {
+  const s = estado.sessao;
+  const catalogo = cadastro().exercicios.filter((x) => C.ehCardio(x));
+  const tipos = [...new Set([...daFicha, ...CARDIO_PADRAO, ...catalogo])];
+  const sel = tipos.includes(estado.cardioSel) ? estado.cardioSel : (daFicha[0] || tipos[0]);
+  estado.cardioSel = sel;
+  const ult = C.historicoCardio(series().filter((x) => x.data < s.data), sel).at(-1);
+  const rasc = estado.rascunho['cardio:' + sel] || {};
+  const el = document.createElement('section');
+  el.className = 'card cardio';
+  el.innerHTML = `
+    ${daFicha.length ? `<p class="muted">Na ficha: <b>${daFicha.map(esc).join(', ')}</b></p>` : ''}
+    ${feitas.length ? `<div class="series">${feitas.map((f) => `
+      <button class="serie feita${f.pendente ? ' pendente' : ''}${f.erro ? ' com-erro' : ''}" data-id="${esc(f.id)}">
+        <span class="serie-n">🏃</span><span><b>${esc(f.exercicio)}</b> · ${fmtCardio(f)}</span>
+        <span class="serie-ok">${f.erro ? '⚠️' : f.pendente ? '⏳' : '✓'}</span></button>`).join('')}</div>` : ''}
+    <div class="chips" role="radiogroup" aria-label="Aparelho de cardio">
+      ${tipos.map((t) => `<button type="button" class="chip${t === sel ? ' ativo' : ''}" data-cardio="${esc(t)}" role="radio" aria-checked="${t === sel}">${esc(t)}</button>`).join('')}
+      <button type="button" class="chip" data-outro>+ Outro</button>
+    </div>
+    <p class="ultima">${ult ? `Última vez (${ddmm(ult.data)}): <b>${fmtCardio({ peso: ult.min, reps: ult.km })}</b>` : `Primeira vez em ${esc(sel)}.`}</p>
+    <form class="cardio-form">
+      <label><span>Tempo</span><input name="min" type="number" inputmode="decimal" min="0" step="any" value="${esc(rasc.min ?? ult?.min ?? '')}" placeholder="0" aria-label="Minutos"><small>min</small></label>
+      <label><span>Distância</span><input name="km" type="number" inputmode="decimal" min="0" step="any" value="${esc(rasc.km ?? (ult?.km || ''))}" placeholder="0" aria-label="Distância em km"><small>km</small></label>
+      <button class="btn-primario">Salvar cardio</button>
+    </form>`;
+
+  $$('[data-cardio]', el).forEach((b) => { b.onclick = () => { estado.cardioSel = b.dataset.cardio; render(); }; });
+  $('[data-outro]', el).onclick = () => escolherExercicio((nome) => {
+    s.extras = [...new Set([...(s.extras || []), nome])];
+    salvarSessao();
+    estado.cardioSel = nome;
+    render();
+  }, { mostrarFicha: false, titulo: 'Outro cardio' });
+  const form = $('form', el);
+  form.oninput = () => { estado.rascunho['cardio:' + sel] = { min: form.min.value, km: form.km.value }; };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const min = Number(String(form.min.value).replace(',', '.')), km = Number(String(form.km.value).replace(',', '.')) || 0;
+    if (!(min > 0)) { form.min.focus(); return toast('Informe o tempo em minutos.', { erro: true }); }
+    if (duploToque(sel, min, km)) return;
+    const n = feitas.filter((f) => f.exercicio === sel).reduce((m, f) => Math.max(m, f.serie), 0) + 1;
+    delete estado.rascunho['cardio:' + sel];
+    gravar('addSerie', { id: api.novoId(), data: s.data, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: sel, serie: n, reps: km, peso: min }, `${sel} ${min} min`);
+    toast(`${sel}: ${fmtCardio({ peso: min, reps: km })} salvo.`);
+  };
+  $$('.serie.feita', el).forEach((b) => { b.onclick = () => editarSerie(series().find((x) => x.id === b.dataset.id)); });
+  return el;
+}
+
+const fmtSerie = (x, cardio = C.ehCardio(x.exercicio)) => (cardio ? fmtCardio(x) : `${N(x.reps)} reps × ${kg(x.peso)}`);
 
 /** Diferença para a mesma série da última vez: carga primeiro, depois reps. */
-function comparar(at, ant, cardio) {
+function comparar(at, ant) {
   if (!ant) return '';
   const dp = (at.peso || 0) - (ant.peso || 0), dr = (at.reps || 0) - (ant.reps || 0);
   const tag = (v, txt) => `<small class="dif ${v > 0 ? 'pos' : 'neg'}">${v > 0 ? '▲ +' : '▼ −'}${txt}</small>`;
-  if (dp) return tag(dp, `${N(Math.abs(dp))} ${cardio ? 'min' : 'kg'}`);
-  if (!cardio && dr) return tag(dr, `${Math.abs(dr)} ${Math.abs(dr) === 1 ? 'rep' : 'reps'}`);
+  if (dp) return tag(dp, `${N(Math.abs(dp))} kg`);
+  if (dr) return tag(dr, `${Math.abs(dr)} ${Math.abs(dr) === 1 ? 'rep' : 'reps'}`);
   return '<small class="dif muted">= igual</small>';
 }
 
@@ -515,6 +627,7 @@ function viewEscolherTreino(c) {
     const f = e.target;
     if (!escolhido) return;
     iniciarSessao({ treino: escolhido, data: f.data.value || hojeIso(), local: f.local.value, aluno: f.aluno?.value || alunoPadrao() });
+    if (f.local.value && f.local.value !== estado.prefs.local) { estado.prefs.local = f.local.value; salvarPrefs(); }
     render();
   };
   $$('[data-continuar]', c).forEach((b) => {
@@ -567,7 +680,7 @@ function finalizarSessao() {
   const feitas = seriesDaSessao();
   const vol = feitas.reduce((a, x) => a + C.volume(x), 0);
   const novos = recordes().eventos.filter((e) => e.data === s.data && feitas.some((f) => f.exercicio === e.exercicio) && e.tipo === 'carga');
-  abrirDialogo(`${topoDialogo('Treino concluído 💪')}
+  abrirDialogo(`${topoDialogo('Finalizar treino?')}
     <div class="tiles">
       <div class="tile"><span>Duração</span><b>${duracao(s.inicio)}</b></div>
       <div class="tile"><span>Séries</span><b>${feitas.length}</b></div>
@@ -576,30 +689,27 @@ function finalizarSessao() {
     </div>
     ${novos.length ? `<h3>🏆 Recordes de hoje</h3><ul class="lista">${novos.map((r) => `<li class="item"><div class="item-txt"><b>${esc(r.exercicio)}</b><small>${kg(r.antes)} → ${kg(r.valor)}</small></div></li>`).join('')}</ul>` : ''}
     ${!feitas.length ? '<p class="aviso">Nenhuma série registrada neste treino.</p>' : ''}
-    ${feitas.length ? '<button class="btn largo mt-p" id="rel">📸 Relatório para o GymRats</button>' : ''}
-    <div class="acoes folha-acoes"><button class="btn" data-fechar>Voltar ao treino</button><button class="btn-primario" id="ok">Finalizar</button></div>`, (d) => {
+    ${feitas.length ? '<p class="dica">Ao finalizar, o relatório para o GymRats aparece para baixar ou compartilhar.</p>' : ''}
+    <div class="acoes folha-acoes"><button class="btn" data-fechar>Voltar ao treino</button><button class="btn-primario" id="ok">Finalizar treino</button></div>`, (d) => {
     const encerrar = () => {
       if (feitas.length) guardarDuracao(`${s.data}|${s.treino}|${s.aluno || ''}`, s.inicio);
       estado.sessao = null; estado.rascunho = {}; salvarSessao(); pararDescanso();
     };
-    $('#ok', d).onclick = () => { encerrar(); d.close(); irPara('inicio'); };
-    const rel = $('#rel', d);
-    if (rel) rel.onclick = () => {
+    $('#ok', d).onclick = () => {
       const chave = `${s.data}|${s.treino}|${s.aluno || ''}`;
-      encerrar();
-      irPara('inicio');
-      abrirRelatorio(chave);
+      encerrar(); d.close(); irPara('inicio');
+      if (feitas.length) abrirRelatorio(chave, 'Treino concluído 💪');
     };
   });
 }
 
 /** Diálogo para escolher um exercício do catálogo (ou criar um novo). */
-function escolherExercicio(aoEscolher, { mostrarFicha = true } = {}) {
+function escolherExercicio(aoEscolher, { mostrarFicha = true, titulo = 'Adicionar exercício' } = {}) {
   const cad = cadastro();
   const uso = new Map();
   series().forEach((s) => uso.set(s.exercicio, (uso.get(s.exercicio) || 0) + 1));
   const todos = [...new Set([...cad.exercicios, ...uso.keys()])].sort((a, b) => (uso.get(b) || 0) - (uso.get(a) || 0) || a.localeCompare(b));
-  abrirDialogo(`${topoDialogo('Adicionar exercício')}
+  abrirDialogo(`${topoDialogo(titulo)}
     <div class="filtro"><input id="busca" type="search" placeholder="Buscar ou digitar um novo" autocomplete="off"></div>
     ${mostrarFicha ? '<label class="check-txt"><input type="checkbox" id="na-ficha"> Incluir na ficha deste treino</label>' : ''}
     <ul class="lista lista-rolavel" id="lista"></ul>`, (d) => {
@@ -637,8 +747,8 @@ function editarSerie(s) {
         <label>Data<input name="data" type="date" value="${s.data}"></label>
       </div>
       <div class="duas">
-        ${cardio ? '<input type="hidden" name="reps" value="1">' : `<label>Repetições<input name="reps" type="number" inputmode="numeric" min="0" value="${s.reps}"></label>`}
-        <label>${cardio ? 'Minutos' : 'Peso (kg)'}<input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${s.peso}"></label>
+        <label>${cardio ? 'Distância (km)' : 'Repetições'}<input name="reps" type="number" inputmode="${cardio ? 'decimal' : 'numeric'}" min="0" step="any" value="${s.reps}"></label>
+        <label>${cardio ? 'Tempo (min)' : 'Peso (kg)'}<input name="peso" type="number" inputmode="decimal" min="0" step="any" value="${s.peso}"></label>
       </div>
       <label>Exercício<select name="exercicio">${opcoes([...new Set([s.exercicio, ...cad.exercicios])], s.exercicio)}</select></label>
       <label>Observação<input name="obs" value="${esc(s.obs || '')}" placeholder="opcional"></label>
@@ -649,7 +759,7 @@ function editarSerie(s) {
       e.preventDefault();
       const f = e.target;
       const dados = { id: s.id, data: f.data.value, aluno: s.aluno, local: s.local, treino: s.treino, exercicio: f.exercicio.value,
-        serie: Number(f.serie.value) || 1, reps: Number(f.reps.value) || 0, peso: Number(String(f.peso.value).replace(',', '.')) || 0, obs: f.obs.value.trim() };
+        serie: Number(f.serie.value) || 1, reps: Number(String(f.reps.value).replace(',', '.')) || 0, peso: Number(String(f.peso.value).replace(',', '.')) || 0, obs: f.obs.value.trim() };
       api.fila().filter((x) => x.erro && x.dados?.id === s.id).forEach((x) => api.tentarDeNovo(x.id));
       d.close();
       gravar('editarSerie', dados, `Editar ${s.exercicio}`);
@@ -678,7 +788,7 @@ function duracaoTexto(min) {
 }
 
 /** Monta e mostra o relatório de uma sessão (imagem + texto) para compartilhar. */
-async function abrirRelatorio(chave) {
+async function abrirRelatorio(chave, titulo = 'Relatório do treino') {
   const s = sessoes().find((x) => x.chave === chave);
   if (!s) return toast('Treino não encontrado.', { erro: true });
   const prs = new Set(recordes().eventos.filter((e) => e.data === s.data && e.tipo === 'carga').map((e) => e.exercicio));
@@ -694,7 +804,7 @@ async function abrirRelatorio(chave) {
   const url = URL.createObjectURL(blob);
   const txt = Rel.texto(r);
   const podeCompartilhar = navigator.canShare?.({ files: [arquivo] });
-  abrirDialogo(`${topoDialogo('Relatório do treino')}
+  abrirDialogo(`${topoDialogo(titulo)}
     <img class="rel-img" src="${url}" alt="Relatório do treino ${esc(s.treino)}">
     <div class="acoes">
       ${podeCompartilhar ? '<button class="btn-primario" id="r-share">Compartilhar imagem</button>' : ''}
@@ -721,25 +831,31 @@ const K_DESCANSO_EX = api.chave('treino_descanso_ex');
 const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 
 /**
- * Depois de cada série: barra com os tempos de descanso. O tempo só começa a
- * contar quando você escolhe um. O último tempo usado em cada exercício fica
- * destacado na próxima vez.
+ * Depois de cada série: painel no centro da tela com os tempos de descanso. O tempo
+ * só começa quando você escolhe um; o último tempo usado no exercício fica destacado.
+ * Contando, o painel mostra o tempo grande e pode ser minimizado numa cápsula.
  */
 function escolherDescanso(nome, proximo) {
   pararDescanso();
   const sug = lerJSON(K_DESCANSO_EX, {})[nome] || Number(estado.prefs.descanso) || 90;
   const b = $('#descanso');
-  b.innerHTML = `<span class="desc-rot">Descanso</span>${TEMPOS_DESCANSO.map((t) => `<button data-t="${t}" class="${t === sug ? 'sug' : ''}">${mmss(t)}</button>`).join('')}
-    <button data-x aria-label="Sem descanso">✕</button>`;
+  b.className = 'descanso central';
+  b.dataset.modo = 'escolher';
+  b.innerHTML = `<div class="desc-painel" role="dialog" aria-modal="false" aria-labelledby="desc-tit">
+      <p class="desc-tit" id="desc-tit">Tempo de descanso</p>
+      ${proximo ? `<p class="desc-prox">Próxima: ${esc(proximo)}</p>` : '<p class="desc-prox">Exercício concluído</p>'}
+      <div class="desc-tempos">${TEMPOS_DESCANSO.map((t) => `<button data-t="${t}" class="${t === sug ? 'sug' : ''}">${mmss(t)}</button>`).join('')}</div>
+      <button class="desc-sem" data-x>Sem descanso</button>
+    </div>`;
   $$('[data-t]', b).forEach((x) => {
     x.onclick = () => {
       const t = Number(x.dataset.t);
       const m = lerJSON(K_DESCANSO_EX, {}); m[nome] = t; localStorage.setItem(K_DESCANSO_EX, JSON.stringify(m));
-      b.innerHTML = '';
       iniciarDescanso(t, proximo);
     };
   });
   $('[data-x]', b).onclick = () => pararDescanso();
+  b.onclick = (e) => { if (e.target === b) pararDescanso(); };
   b.hidden = false;
   document.body.classList.add('com-descanso');
 }
@@ -748,7 +864,9 @@ function iniciarDescanso(seg, proximo = '') {
   seg = seg ?? (Number(estado.prefs.descanso) || 90);
   if (seg <= 0) return;
   estado.descansoFim = Date.now() + seg * 1000;
+  estado.descansoTotal = seg;
   estado.descansoProximo = proximo;
+  estado.descansoMin = false;
   pedirPermissaoAviso();
   agendarAviso();
   desenharDescanso();
@@ -757,7 +875,9 @@ function iniciarDescanso(seg, proximo = '') {
 }
 function pararDescanso(cancelarAviso = true) {
   estado.descansoFim = 0; clearInterval(tick);
-  $('#descanso').hidden = true; document.body.classList.remove('com-descanso');
+  const b = $('#descanso');
+  b.hidden = true; b.dataset.modo = ''; b.onclick = null;
+  document.body.classList.remove('com-descanso');
   if (cancelarAviso) mensagemSW({ tipo: 'cancelar-descanso' });
 }
 
@@ -788,17 +908,35 @@ function desenharDescanso() {
   const b = $('#descanso');
   const resta = Math.ceil((estado.descansoFim - Date.now()) / 1000);
   if (resta <= 0) { pararDescanso(false); if (document.visibilityState === 'visible') avisarFimDescanso(); return; }
-  const mm = Math.floor(resta / 60), ss = String(resta % 60).padStart(2, '0');
-  if (b.hidden || !$('.desc-t', b)) {
-    b.innerHTML = `<span>Descanso</span><b class="desc-t"></b>
-      <button data-d="-15">−15</button><button data-d="15">+15</button><button data-d="x" aria-label="Pular descanso">Pular</button>`;
-    $$('button', b).forEach((x) => {
-      x.onclick = () => { if (x.dataset.d === 'x') pararDescanso(); else { estado.descansoFim += Number(x.dataset.d) * 1000; agendarAviso(); desenharDescanso(); } };
-    });
+  const modo = estado.descansoMin ? 'mini' : 'contar';
+  const ajustar = (d) => { estado.descansoFim += d * 1000; estado.descansoTotal = Math.max(estado.descansoTotal + d, 1); agendarAviso(); desenharDescanso(); };
+  if (b.dataset.modo !== modo) {
+    b.dataset.modo = modo;
+    if (modo === 'mini') {
+      b.className = 'descanso mini';
+      b.innerHTML = `<button class="desc-abrir" aria-label="Abrir o descanso"><span>Descanso</span><b class="desc-t"></b></button>
+        <button data-d="15" aria-label="Mais 15 segundos">+15</button><button data-d="x">Pular</button>`;
+      b.onclick = null;
+      $('.desc-abrir', b).onclick = () => { estado.descansoMin = false; desenharDescanso(); };
+    } else {
+      b.className = 'descanso central';
+      b.innerHTML = `<div class="desc-painel" role="timer" aria-live="off" aria-labelledby="desc-tit">
+          <p class="desc-tit" id="desc-tit">Descansando</p>
+          <div class="desc-anel"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trilha" cx="60" cy="60" r="54"/><circle class="prog" cx="60" cy="60" r="54" pathLength="100"/></svg><b class="desc-t"></b></div>
+          ${estado.descansoProximo ? `<p class="desc-prox">Próxima: ${esc(estado.descansoProximo)}</p>` : ''}
+          <div class="desc-acoes"><button data-d="-15" aria-label="Menos 15 segundos">−15 s</button><button data-d="15" aria-label="Mais 15 segundos">+15 s</button></div>
+          <div class="desc-acoes"><button data-min>Minimizar</button><button data-d="x" class="prim">Pular</button></div>
+        </div>`;
+      $('[data-min]', b).onclick = () => { estado.descansoMin = true; desenharDescanso(); };
+      b.onclick = (e) => { if (e.target === b) { estado.descansoMin = true; desenharDescanso(); } };
+    }
+    $$('[data-d]', b).forEach((x) => { x.onclick = () => (x.dataset.d === 'x' ? pararDescanso() : ajustar(Number(x.dataset.d))); });
     b.hidden = false;
     document.body.classList.add('com-descanso');
   }
-  $('.desc-t', b).textContent = `${mm}:${ss}`;
+  $('.desc-t', b).textContent = mmss(resta);
+  const prog = $('.prog', b);
+  if (prog) prog.style.strokeDashoffset = String(100 - Math.min(100, (resta / (estado.descansoTotal || resta)) * 100));
   const cron = $('#cronometro');
   if (cron && estado.sessao) cron.textContent = duracao(estado.sessao.inicio);
 }
@@ -860,7 +998,7 @@ function viewSessao(c) {
         <div class="linha-entre"><h3>${esc(ex.nome)}</h3>${rec.some((r) => r.exercicio === ex.nome) ? '<span class="tag">🏆 recorde</span>' : ''}</div>
         <div class="series">${ex.series.map((f) => `
           <button class="serie feita${f.pendente ? ' pendente' : ''}" data-id="${esc(f.id)}"><span class="serie-n">${f.serie}</span>
-          <span>${C.ehCardio(ex.nome) ? `${N(f.peso)} min` : `${N(f.reps)} reps × ${kg(f.peso)}`}${f.obs ? ` <small class="muted">· ${esc(f.obs)}</small>` : ''}</span><span class="serie-ok">✎</span></button>`).join('')}</div>
+          <span>${C.ehCardio(ex.nome) ? fmtCardio(f) : `${N(f.reps)} reps × ${kg(f.peso)}`}${f.obs ? ` <small class="muted">· ${esc(f.obs)}</small>` : ''}</span><span class="serie-ok">✎</span></button>`).join('')}</div>
         <button class="link mt-p" data-ex="${esc(ex.nome)}">Ver progresso ›</button>
       </div>`).join('')}`;
   $('#voltar', c).onclick = () => { estado.sessaoAberta = null; render(); };
@@ -937,6 +1075,7 @@ function progressoExercicio(c) {
   if (!uso.has(estado.progEx)) estado.progEx = [...uso].sort((a, b) => b[1] - a[1])[0][0];
   const nome = estado.progEx;
   const cardio = C.ehCardio(nome);
+  if (cardio) return progressoCardio(c, nomes, uso, nome);
   const h = C.historicoExercicio(ss, nome);
   const rec = recordes().porEx[nome];
   const ult = h[h.length - 1];
@@ -979,6 +1118,37 @@ function progressoExercicio(c) {
     });
     colunas($('#g-vol', c), { rotulos: rot, valores: h.map((d) => d.volume), unidade: 'kg' });
   }
+}
+
+/** Progresso de um cardio: distância, velocidade média e tempo por sessão (um gráfico por medida). */
+function progressoCardio(c, nomes, uso, nome) {
+  const h = C.historicoCardio(series(), nome);
+  const comKm = h.filter((d) => d.km > 0);
+  const melhorKm = comKm.length ? Math.max(...comKm.map((d) => d.km)) : null;
+  const vel = h.filter((d) => d.kmh);
+  const melhorVel = vel.length ? Math.max(...vel.map((d) => d.kmh)) : null;
+  const totalMin = h.reduce((a, d) => a + d.min, 0);
+  c.innerHTML = `
+    <label class="seletor-ex"><span class="rotulo">Exercício</span>
+      <select id="sel-ex">${nomes.map((n) => `<option${n === nome ? ' selected' : ''} value="${esc(n)}">${esc(n)} (${uso.get(n)})</option>`).join('')}</select></label>
+    <div class="tiles">
+      <div class="tile"><span>Maior distância</span><b>${melhorKm == null ? '—' : `${N(melhorKm, 2)} km`}</b></div>
+      <div class="tile"><span>Melhor velocidade</span><b>${melhorVel == null ? '—' : `${N(melhorVel)} km/h`}</b><small>média da sessão</small></div>
+      <div class="tile"><span>Sessões</span><b>${h.length}</b></div>
+      <div class="tile"><span>Tempo total</span><b>${duracaoTexto(Math.round(totalMin))}</b></div>
+    </div>
+    ${comKm.length ? '<div class="card"><h3>Distância por sessão</h3><div id="g-km"></div></div>' : ''}
+    ${vel.length ? '<div class="card"><h3>Velocidade média</h3><p class="muted">km/h = distância ÷ tempo</p><div id="g-vel"></div></div>' : ''}
+    <div class="card"><h3>Tempo por sessão</h3><div id="g-min"></div></div>
+    ${!comKm.length ? '<p class="dica">Informe a distância no cardio para ver a evolução de distância e velocidade.</p>' : ''}
+    <div class="card"><h3>Sessões</h3>
+      <table><thead><tr><th>Data</th><th>Tempo</th><th>Distância</th><th>km/h</th></tr></thead><tbody>
+      ${[...h].reverse().slice(0, 30).map((d) => `<tr><td>${ddmm(d.data)}/${d.data.slice(2, 4)}</td><td>${N(d.min)} min</td><td>${d.km ? `${N(d.km, 2)} km` : '—'}</td><td>${d.kmh ? N(d.kmh) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  $('#sel-ex', c).onchange = (e) => { estado.progEx = e.target.value; render(); };
+  if (comKm.length) linhas($('#g-km', c), { rotulos: comKm.map((d) => ddmm(d.data)), series: [{ nome: 'Distância', cor: 'var(--s1)', valores: comKm.map((d) => Math.round(d.km * 100) / 100) }], unidade: 'km' });
+  if (vel.length) linhas($('#g-vel', c), { rotulos: vel.map((d) => ddmm(d.data)), series: [{ nome: 'Velocidade', cor: 'var(--s1)', valores: vel.map((d) => Math.round(d.kmh * 10) / 10) }], unidade: 'km/h' });
+  colunas($('#g-min', c), { rotulos: h.map((d) => ddmm(d.data)), valores: h.map((d) => d.min), unidade: 'min' });
 }
 
 /* ============================== Fichas ============================== */
@@ -1160,18 +1330,10 @@ function viewConfig(c) {
       <button type="button" class="btn-primario largo" id="colar-acesso">📋 Colar link de acesso</button>
       <label>Ou cole aqui<input id="link-acesso" placeholder="https://natan-machado.github.io/treino/#config?..." autocomplete="off"></label>
     </div>` : ''}
-    ${cardInstalar()}
-    ${cardPerfis()}
-    <form class="card form" id="f-con">
-      <h3>Conexão com a planilha${api.perfis().lista.length > 1 ? ` <small class="muted">· ${esc(cx.nome)}</small>` : ''}</h3>
-      <label>Nome (para você reconhecer)<input name="nome" value="${esc(cx.nome || '')}" placeholder="Ex.: Minha planilha, Ana" autocomplete="off"></label>
-      <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
-      <label>Token<input name="token" value="${esc(cx.token || '')}" type="password" autocomplete="off"></label>
-      <div class="acoes"><button class="btn-primario">Salvar e testar</button>${api.conectado() ? '<button type="button" class="btn" data-copiar-acesso>🔗 Copiar link de acesso</button>' : ''}</div>
-      ${api.conectado() ? '<p class="dica">O link de acesso abre o app já conectado nesta planilha. Mande só para a dona da planilha.</p>' : ''}
-    </form>
     <form class="card form" id="f-prefs">
-      <h3>Preferências deste aparelho</h3>
+      <h3>Preferências do usuário</h3>
+      <span class="rotulo">Tamanho do texto</span>
+      <div class="seg" role="radiogroup" aria-label="Tamanho do texto">${Object.entries(FONTES).map(([id, f]) => `<button type="button" class="${(p.fonte || 'm') === id ? 'ativo' : ''}" data-fonte="${id}" role="radio" aria-checked="${(p.fonte || 'm') === id}" style="font-size:${Math.round(15 * f.e)}px">${f.nome}</button>`).join('')}</div>
       <div class="duas">
         <label>Aluno<select name="aluno">${opcoes(cad.alunos, alunoPadrao())}</select></label>
         <label>Local padrão<select name="local">${opcoes(locais(), localPadrao())}</select></label>
@@ -1201,16 +1363,34 @@ function viewConfig(c) {
       <button class="btn" id="testar-aviso">Testar aviso (5 s)</button>
       <p class="dica">Toque em testar e saia do app (vá para outro app ou bloqueie a tela): em 5 segundos chega a notificação.</p>
     </div>
+    ${cardInstalar()}
+    ${cardPerfis()}
     <div class="card">
       <h3>Envios pendentes</h3>
       ${f.length ? `<ul class="lista">${f.map((x) => `<li class="item"><div class="item-txt"><b>${esc(x.resumo || x.acao)}</b><small>${x.erro ? `<span class="neg">${esc(x.erro)}</span>` : 'aguardando conexão'}</small></div>
         ${x.erro ? `<button class="btn" data-de-novo="${x.id}">Tentar</button>` : ''}<button class="btn perigo" data-descartar="${x.id}">Descartar</button></li>`).join('')}</ul>` : '<p class="vazio">Tudo enviado para a planilha.</p>'}
     </div>
+    <form class="card form" id="f-con">
+      <h3>Conexão com a planilha</h3>
+      <label>Nome (para você reconhecer)<input name="nome" value="${esc(cx.nome || '')}" placeholder="Ex.: Minha planilha, Ana" autocomplete="off"></label>
+      <label>Endereço da API (termina em /exec)<input name="url" value="${esc(cx.url || '')}" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off"></label>
+      <label>Token<input name="token" value="${esc(cx.token || '')}" type="password" autocomplete="off"></label>
+      <div class="acoes"><button class="btn-primario">Salvar e testar</button>${api.conectado() ? '<button type="button" class="btn" data-copiar-acesso>🔗 Copiar link de acesso</button>' : ''}</div>
+      ${api.conectado() ? '<p class="dica">O link de acesso abre o app já conectado nesta planilha. Mande só para a dona da planilha.</p>' : ''}
+    </form>
     <p class="dica">Versão ${esc(VERSAO_APP)}${estado.dados?.lidoEm ? ` · dados lidos em ${new Date(estado.dados.lidoEm).toLocaleString('pt-BR')}` : ''}</p>`;
 
   ligarInstalar(c);
   ligarPerfis(c);
   ligarAcesso(c);
+  $$('[data-fonte]', c).forEach((b) => {
+    b.onclick = () => {
+      estado.prefs.fonte = b.dataset.fonte;
+      salvarPrefs();
+      aplicarFonte();
+      $$('[data-fonte]', c).forEach((x) => { const on = x === b; x.classList.toggle('ativo', on); x.setAttribute('aria-checked', on); });
+    };
+  });
   $$('[data-cor]', c).forEach((b) => {
     b.onclick = () => {
       estado.prefs.cor = b.dataset.cor;
@@ -1240,7 +1420,7 @@ function viewConfig(c) {
   $('#f-prefs', c).onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    for (const [k, v] of fd) estado.prefs[k] = ['aluno', 'local'].includes(k) ? v : Number(v);
+    for (const [k, v] of fd) estado.prefs[k] = ['aluno', 'local', 'fonte', 'cor'].includes(k) ? v : Number(v);
     salvarPrefs();
     toast('Preferências salvas.');
   };

@@ -12,7 +12,7 @@ export function usarCor(cor) { if (cor) COR = { ...COR, ...cor }; }
  *       exercicios: [{ nome, cardio, recorde, series: [{reps, peso}] }] }
  */
 export function textoSeries(ex) {
-  return ex.series.map((s) => (ex.cardio ? `${num(s.peso)} min` : `${num(s.reps)}×${num(s.peso)}`)).join(' · ') + (ex.cardio ? '' : ' kg');
+  return ex.series.map((s) => (ex.cardio ? `${num(s.peso)} min${s.reps > 0 ? ` · ${num(s.reps, 2)} km` : ''}` : `${num(s.reps)}×${num(s.peso)}`)).join(' · ') + (ex.cardio ? '' : ' kg');
 }
 
 export function texto(r) {

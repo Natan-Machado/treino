@@ -11,9 +11,23 @@
   <meta name="description" content="Acompanhamento de treinos ligado à sua planilha do Google.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/laranja-180.png">
   <link rel="stylesheet" href="styles.css">
-  <script>try{var c=JSON.parse(localStorage.getItem('treino_cor'));if(c){var r=document.documentElement.style;r.setProperty('--accent',matchMedia('(prefers-color-scheme: dark)').matches?c.e:c.c);r.setProperty('--accent-fill',c.c)}}catch(e){}</script>
+  <script>
+    // Antes de desenhar: cor, ícone e tamanho do texto escolhidos (Configurações).
+    try {
+      var r = document.documentElement.style, c = JSON.parse(localStorage.getItem('treino_cor')), f = Number(localStorage.getItem('treino_fonte'));
+      if (c) {
+        r.setProperty('--accent', matchMedia('(prefers-color-scheme: dark)').matches ? c.e : c.c);
+        r.setProperty('--accent-fill', c.c);
+        if (c.id && c.id !== 'laranja') {
+          document.querySelector('link[rel="manifest"]').href = 'manifest-' + c.id + '.webmanifest';
+          document.querySelector('link[rel="apple-touch-icon"]').href = 'icons/' + c.id + '-180.png';
+        }
+      }
+      if (f) r.setProperty('--esc', f);
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <!-- Ícones (desenho próprio, traço que acompanha o peso do texto) -->
@@ -43,7 +57,6 @@
     <header class="topo">
       <h1 id="titulo">Início</h1>
       <div class="topo-dir">
-        <a href="#config" data-view="config" id="perfil-atual" class="badge perfil" hidden></a>
         <button id="fila-badge" class="badge" hidden></button>
         <button id="btn-atualizar" class="icone" aria-label="Atualizar da planilha" title="Atualizar"><svg class="ic"><use href="#i-atualizar"/></svg></button>
         <a href="#config" data-view="config" class="icone so-mobile" aria-label="Configurações" title="Configurações"><svg class="ic"><use href="#i-ajustes"/></svg></a>

@@ -6,8 +6,8 @@ export function expandir(linhas) {
     ({ id, data, aluno, local, treino, exercicio, serie, reps, peso, obs }));
 }
 
-const CARDIO = /escada|esteira|bike|bicicleta|el[ií]ptico|corrida|caminhada|remo erg|transport/i;
-/** Cardio: "peso" guarda minutos e "reps" não importa. */
+const CARDIO = /escada|esteira|bike|bicicleta|spinning|ergom[eé]tric|el[ií]ptic|corrida|caminhada|remo erg|transport|cardio/i;
+/** Cardio: "peso" guarda os minutos e "reps" a distância em km (0 = não informada). */
 export const ehCardio = (nome) => CARDIO.test(nome || '');
 
 /** 1RM estimado (Epley). Só faz sentido até ~15 repetições. */
@@ -208,4 +208,20 @@ export function mediaPorSerie(series) {
 
 export function num(v, casas = 1) {
   return Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: casas });
+}
+
+/** Velocidade média em km/h (null sem distância ou tempo). */
+export const kmh = (km, min) => (km > 0 && min > 0 ? km / (min / 60) : null);
+
+/** Cardio por dia: minutos, km e velocidade média. Mais antigo primeiro. */
+export function historicoCardio(series, nome) {
+  const porDia = new Map();
+  for (const s of series) {
+    if (s.exercicio !== nome) continue;
+    const d = porDia.get(s.data) || { data: s.data, min: 0, km: 0 };
+    d.min += Number(s.peso) || 0;
+    d.km += Number(s.reps) || 0;
+    porDia.set(s.data, d);
+  }
+  return [...porDia.values()].sort((a, b) => (a.data < b.data ? -1 : 1)).map((d) => ({ ...d, kmh: kmh(d.km, d.min) }));
 }
